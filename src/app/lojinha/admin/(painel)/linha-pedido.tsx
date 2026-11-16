@@ -64,7 +64,13 @@ export function LinhaPedido({ pedido }: { pedido: Pedido }) {
             </li>
           ))}
         </ul>
-        {erro && <p className="mt-1 text-sm text-cereja">{erro}</p>}
+        {pedido.cupom_codigo && (
+          <p className="mt-1 text-xs text-grafite">
+            Cupom <strong className="font-mono text-tinta">{pedido.cupom_codigo}</strong> · −{" "}
+            {formatarPreco(Number(pedido.desconto))}
+          </p>
+        )}
+        {erro &&<p className="mt-1 text-sm text-cereja">{erro}</p>}
       </div>
 
       <div className="flex items-center justify-between gap-4 sm:justify-end">

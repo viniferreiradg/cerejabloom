@@ -74,10 +74,21 @@ create table if not exists pedidos (
   nome text not null,
   whatsapp text not null,
   total numeric(10,2) not null,
+  desconto numeric(10,2) not null default 0,
+  cupom_codigo text,
   status text not null default 'pendente' check (status in ('pendente', 'pago', 'cancelado')),
   criado_em timestamptz not null default now(),
   pago_em timestamptz
 );
+
+create table if not exists cupons (
+  id uuid primary key default gen_random_uuid(),
+  codigo text not null check (codigo ~ '^[A-Z0-9_-]{2,30}$'),
+  desconto numeric(10,2) not null check (desconto > 0),
+  ativo boolean not null default true,
+  criado_em timestamptz not null default now()
+);
+create unique index if not exists cupons_codigo_unico on cupons (codigo);
 
 create table if not exists itens_pedido (
   id uuid primary key default gen_random_uuid(),
@@ -131,6 +142,7 @@ alter table produtos enable row level security;
 alter table variacoes enable row level security;
 alter table pedidos enable row level security;
 alter table itens_pedido enable row level security;
+alter table cupons enable row level security;
 
 drop policy if exists "admins: admin lê" on admins;
 create policy "admins: admin lê" on admins for select using (is_admin());
@@ -160,18 +172,23 @@ create policy "pedidos: admin gerencia" on pedidos for all using (is_admin()) wi
 drop policy if exists "itens: admin gerencia" on itens_pedido;
 create policy "itens: admin gerencia" on itens_pedido for all using (is_admin()) with check (is_admin());
 
+drop policy if exists "cupons: admin gerencia" on cupons;
+create policy "cupons: admin gerencia" on cupons for all using (is_admin()) with check (is_admin());
+
 -- ---------------------------------------------------------------------
 -- Cliente cria pedido (valida estoque e calcula preço no servidor)
 -- p_itens: [{"variacao_id": "...", "quantidade": 2}, ...]
 -- ---------------------------------------------------------------------
 
-create or replace function criar_pedido(p_nome text, p_whatsapp text, p_itens jsonb)
+create or replace function criar_pedido(p_nome text, p_whatsapp text, p_itens jsonb, p_cupom text default null)
 returns table (id uuid, codigo text, total numeric)
 language plpgsql security definer set search_path = public as $$
 #variable_conflict use_column
 declare
   v_pedido pedidos%rowtype;
   v_total numeric(10,2) := 0;
+  v_desconto numeric(10,2) := 0;
+  v_cupom text;
   v_item record;
   v_disponivel int;
 begin
@@ -189,6 +206,15 @@ begin
   end if;
   if p_itens is null or jsonb_array_length(p_itens) = 0 then
     raise exception 'Seu carrinho está vazio.';
+  end if;
+
+  if nullif(trim(coalesce(p_cupom, '')), '') is not null then
+    select c.codigo, c.desconto into v_cupom, v_desconto
+    from cupons c
+    where c.codigo = upper(trim(p_cupom)) and c.ativo;
+    if v_cupom is null then
+      raise exception 'O cupom % não é válido.', upper(trim(p_cupom));
+    end if;
   end if;
 
   -- trava as variações envolvidas para evitar vender a mesma peça duas vezes
@@ -237,11 +263,26 @@ begin
   select coalesce(sum(i.quantidade * i.preco_unitario), 0) into v_total
   from itens_pedido i where i.pedido_id = v_pedido.id;
 
-  update pedidos set total = v_total where pedidos.id = v_pedido.id;
+  -- o desconto nunca deixa o pedido negativo
+  v_desconto := least(v_desconto, v_total);
+  v_total := v_total - v_desconto;
+
+  update pedidos
+  set total = v_total, desconto = v_desconto, cupom_codigo = v_cupom
+  where pedidos.id = v_pedido.id;
 
   return query select v_pedido.id, v_pedido.codigo, v_total;
 end;
 $$;
+
+-- Carrinho confere o cupom antes de fechar o pedido (a tabela não é pública)
+create or replace function validar_cupom(p_codigo text)
+returns table (codigo text, desconto numeric)
+language sql stable security definer set search_path = public as $$
+  select c.codigo, c.desconto from cupons c
+  where c.codigo = upper(trim(coalesce(p_codigo, ''))) and c.ativo;
+$$;
+grant execute on function validar_cupom(text) to anon, authenticated;
 
 -- Página de confirmação do cliente (o id do pedido é um UUID impossível de adivinhar)
 create or replace function obter_pedido(p_id uuid)
@@ -252,6 +293,8 @@ language sql stable security definer set search_path = public as $$
     'codigo', p.codigo,
     'nome', p.nome,
     'total', p.total,
+    'desconto', p.desconto,
+    'cupom_codigo', p.cupom_codigo,
     'status', p.status,
     'itens', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -310,7 +353,7 @@ end;
 $$;
 
 revoke all on function definir_status_pedido(uuid, text) from anon;
-grant execute on function criar_pedido(text, text, jsonb) to anon, authenticated;
+grant execute on function criar_pedido(text, text, jsonb, text) to anon, authenticated;
 grant execute on function obter_pedido(uuid) to anon, authenticated;
 grant select on loja_variacoes to anon, authenticated;
 

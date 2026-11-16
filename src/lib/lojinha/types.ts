@@ -65,10 +65,20 @@ export type Pedido = {
   nome: string;
   whatsapp: string;
   total: number;
+  desconto: number;
+  cupom_codigo: string | null;
   status: StatusPedido;
   criado_em: string;
   pago_em: string | null;
   itens_pedido: ItemPedido[];
+};
+
+export type Cupom = {
+  id: string;
+  codigo: string;
+  desconto: number;
+  ativo: boolean;
+  criado_em: string;
 };
 
 export const TAMANHOS_PADRAO = ["P", "M", "G", "GG", "XG"];

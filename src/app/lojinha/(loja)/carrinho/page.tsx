@@ -7,7 +7,7 @@ import { useCarrinho } from "@/components/lojinha/carrinho";
 import { FotoProduto } from "@/components/lojinha/foto-produto";
 import { formatarPreco } from "@/lib/lojinha/format";
 import { MODOS_VENDA } from "@/lib/lojinha/types";
-import { criarPedido } from "./actions";
+import { criarPedido, validarCupom } from "./actions";
 
 function mascaraWhatsapp(valor: string) {
   const d = valor.replace(/\D/g, "").slice(0, 11);
@@ -23,6 +23,26 @@ export default function PaginaCarrinho() {
   const [whatsapp, setWhatsapp] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, iniciar] = useTransition();
+  const [codigoCupom, setCodigoCupom] = useState("");
+  const [cupom, setCupom] = useState<{ codigo: string; desconto: number } | null>(null);
+  const [erroCupom, setErroCupom] = useState<string | null>(null);
+  const [conferindo, iniciarCupom] = useTransition();
+
+  const desconto = cupom ? Math.min(cupom.desconto, total) : 0;
+  const totalFinal = total - desconto;
+
+  function aplicarCupom() {
+    setErroCupom(null);
+    iniciarCupom(async () => {
+      const r = await validarCupom(codigoCupom);
+      if ("erro" in r) {
+        setErroCupom(r.erro);
+        return;
+      }
+      setCupom(r);
+      setCodigoCupom("");
+    });
+  }
 
   function finalizar(e: React.FormEvent) {
     e.preventDefault();
@@ -32,6 +52,7 @@ export default function PaginaCarrinho() {
         nome,
         whatsapp,
         itens.map((i) => ({ variacao_id: i.variacaoId, quantidade: i.quantidade })),
+        cupom?.codigo ?? null,
       );
       if ("erro" in resultado) {
         setErro(resultado.erro);
@@ -135,9 +156,69 @@ export default function PaginaCarrinho() {
           />
         </label>
 
-        <div className="flex items-baseline justify-between border-t border-linha pt-4">
-          <span className="font-medium">Total</span>
-          <span className="text-2xl font-bold text-cereja">{formatarPreco(total)}</span>
+        <div className="border-t border-linha pt-4">
+          {cupom ? (
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-cereja-clara px-3 py-2">
+              <span className="text-sm">
+                Cupom <strong className="font-mono">{cupom.codigo}</strong> aplicado
+              </span>
+              <button
+                type="button"
+                className="text-sm text-grafite underline hover:text-cereja"
+                onClick={() => setCupom(null)}
+              >
+                remover
+              </button>
+            </div>
+          ) : (
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium">Cupom de desconto</span>
+              <div className="flex gap-2">
+                <input
+                  className="campo uppercase"
+                  autoComplete="off"
+                  placeholder="Digite o código"
+                  value={codigoCupom}
+                  onChange={(e) => setCodigoCupom(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Enter aqui aplica o cupom em vez de finalizar o pedido
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (codigoCupom.trim()) aplicarCupom();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-contorno shrink-0"
+                  disabled={conferindo || !codigoCupom.trim()}
+                  onClick={aplicarCupom}
+                >
+                  {conferindo ? "…" : "Aplicar"}
+                </button>
+              </div>
+              {erroCupom && <span className="mt-1 block text-xs font-medium text-cereja">{erroCupom}</span>}
+            </label>
+          )}
+        </div>
+
+        <div className="space-y-1 border-t border-linha pt-4">
+          {cupom && (
+            <>
+              <p className="flex justify-between text-sm text-grafite">
+                <span>Subtotal</span>
+                <span>{formatarPreco(total)}</span>
+              </p>
+              <p className="flex justify-between text-sm text-grafite">
+                <span>Desconto</span>
+                <span>− {formatarPreco(desconto)}</span>
+              </p>
+            </>
+          )}
+          <p className="flex items-baseline justify-between">
+            <span className="font-medium">Total</span>
+            <span className="text-2xl font-bold text-cereja">{formatarPreco(totalFinal)}</span>
+          </p>
         </div>
 
         {erro && <p className="rounded-xl bg-cereja-clara p-3 text-sm font-medium text-cereja-escura">{erro}</p>}

@@ -17,6 +17,8 @@ type PedidoCliente = {
   codigo: string;
   nome: string;
   total: number;
+  desconto?: number;
+  cupom_codigo?: string | null;
   status: StatusPedido;
   itens: ItemPedido[];
 };
@@ -126,6 +128,14 @@ export default async function PaginaPedido({ params }: PageProps<"/lojinha/pedid
             </li>
           ))}
         </ul>
+        {pedido.cupom_codigo && Number(pedido.desconto) > 0 && (
+          <p className="mt-3 flex justify-between text-grafite">
+            <span>
+              Cupom <strong className="font-mono text-tinta">{pedido.cupom_codigo}</strong>
+            </span>
+            <span>− {formatarPreco(Number(pedido.desconto))}</span>
+          </p>
+        )}
         <p className="mt-3 flex justify-between text-lg font-bold">
           <span>Total</span>
           <span>{formatarPreco(Number(pedido.total))}</span>

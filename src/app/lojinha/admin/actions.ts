@@ -149,6 +149,44 @@ export async function excluirProduto(produtoId: string) {
   redirect("/lojinha/admin/produtos");
 }
 
+const VOLTAR_CUPONS = "/lojinha/admin/cupons";
+
+export async function criarCupom(formData: FormData) {
+  const codigo = String(formData.get("codigo") ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
+  const desconto = Number(String(formData.get("desconto") ?? "").replace(",", "."));
+
+  let erro: string | null = null;
+  if (!/^[A-Z0-9_-]{2,30}$/.test(codigo)) erro = "Use de 2 a 30 letras, números, - ou _ no código (sem espaço nem acento).";
+  else if (!(desconto > 0)) erro = "Informe um desconto maior que zero.";
+  if (erro) redirect(`${VOLTAR_CUPONS}?erro=${encodeURIComponent(erro)}`);
+
+  const supabase = await createClient();
+  const { error } = await supabase.from("cupons").insert({ codigo, desconto: Math.round(desconto * 100) / 100 });
+  if (error) {
+    const msg = error.code === "23505" ? `Já existe um cupom ${codigo}.` : error.message;
+    redirect(`${VOLTAR_CUPONS}?erro=${encodeURIComponent(msg)}`);
+  }
+  revalidatePath(VOLTAR_CUPONS);
+  redirect(`${VOLTAR_CUPONS}?salvo=${encodeURIComponent(codigo)}`);
+}
+
+export async function alternarCupom(id: string, ativo: boolean) {
+  const supabase = await createClient();
+  const { error } = await supabase.from("cupons").update({ ativo }).eq("id", id);
+  if (error) redirect(`${VOLTAR_CUPONS}?erro=${encodeURIComponent(error.message)}`);
+  revalidatePath(VOLTAR_CUPONS);
+}
+
+export async function excluirCupom(id: string) {
+  const supabase = await createClient();
+  const { error } = await supabase.from("cupons").delete().eq("id", id);
+  if (error) redirect(`${VOLTAR_CUPONS}?erro=${encodeURIComponent(error.message)}`);
+  revalidatePath(VOLTAR_CUPONS);
+}
+
 function normalizarUrl(url: string) {
   if (!url) return "";
   return (/^https?:\/\//.test(url) ? url : `https://${url}`).replace(/\/+$/, "");

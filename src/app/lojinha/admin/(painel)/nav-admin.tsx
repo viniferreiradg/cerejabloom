@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 const LINKS = [
   { href: "/lojinha/admin", rotulo: "Pedidos" },
   { href: "/lojinha/admin/produtos", rotulo: "Produtos" },
+  { href: "/lojinha/admin/cupons", rotulo: "Cupons" },
   { href: "/lojinha/admin/resumo", rotulo: "Resumo" },
   { href: "/lojinha/admin/config", rotulo: "Configurações" },
 ];
