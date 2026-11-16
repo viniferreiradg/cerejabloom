@@ -77,6 +77,13 @@ body {
   background: var(--color-tinta);
   color: var(--color-creme);
 }
+.btn-claro {
+  background: #fff;
+  color: var(--color-tinta);
+}
+.btn-claro:not(:disabled):hover {
+  background: var(--color-creme);
+}
 .btn-pequeno {
   padding: 0.4rem 0.9rem;
   font-size: 0.85rem;
@@ -100,4 +107,11 @@ body {
   background: var(--color-papel);
   border: 1px solid var(--color-linha);
   border-radius: 1.25rem;
+}
+
+/* Aviso de "adicionado ao carrinho" na página do produto */
+.aviso-carrinho {
+  background: var(--color-cereja);
+  border-color: var(--color-cereja);
+  color: #fff;
 }

@@ -116,9 +116,9 @@ export function SeletorTamanho({ produto, lojaAberta }: { produto: ProdutoLoja; 
       )}
 
       {adicionado && (
-        <div className="cartao mt-5 flex flex-wrap items-center justify-between gap-3 border-musgo/30 bg-musgo-claro p-4">
-          <span className="font-medium text-musgo">✓ Adicionado ao carrinho</span>
-          <Link href="/lojinha/carrinho" className="btn btn-contorno btn-pequeno">
+        <div className="cartao aviso-carrinho mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
+          <span className="font-medium">✓ Adicionado ao carrinho</span>
+          <Link href="/lojinha/carrinho" className="btn btn-claro btn-pequeno">
             Ver carrinho
           </Link>
         </div>
