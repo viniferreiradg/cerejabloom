@@ -6,9 +6,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { salvarRecorde } from '@/app/(frontend)/game/actions'
 import { chavePlacar, TOPO, type Placar } from '@/lib/jogo/placar'
 import ClipeFundo from './ClipeFundo'
+import { assinarEntrada, modoEntrada, vigiarEntrada, type ModoEntrada } from './entrada'
 import { compartilhar, gerarCard, type DadosCard } from './compartilhar'
 import { musicaMenu, tocarSom, tocarVinheta } from './sons'
-import { MotorJogo, semAcento as px, TECLAS, type Nivel, type Resultado } from './motor'
+import { MotorJogo, NOMES_CONTROLE, semAcento as px, TECLAS, type Nivel, type Resultado } from './motor'
 
 export type MusicaJogo = {
   slug: string
@@ -66,12 +67,53 @@ function useGuardado(chave: string) {
   )
 }
 
-function useToque() {
-  return useSyncExternalStore(
-    () => () => {},
-    () => matchMedia('(pointer: coarse)').matches,
-    () => false,
-  )
+// nos menus, o controle vira teclado: direcional = setas, X (botão de baixo) = Enter,
+// bolinha (botão da direita) = Esc. Desligado durante a partida, quando os botões são
+// as colunas (o Start, que pausa, fica com o motor do jogo).
+const CONTROLE_MENU: Record<number, string> = {
+  12: 'ArrowUp',
+  13: 'ArrowDown',
+  14: 'ArrowLeft',
+  15: 'ArrowRight',
+  0: 'Enter',
+  1: 'Escape',
+}
+
+function useControleNosMenus(ativo: boolean) {
+  useEffect(() => {
+    if (!ativo) return
+    let raf = 0
+    let antes = new Set<string>()
+    const ler = () => {
+      raf = requestAnimationFrame(ler)
+      const agora = new Set<string>()
+      for (const p of navigator.getGamepads?.() ?? []) {
+        if (!p) continue
+        for (const [b, tecla] of Object.entries(CONTROLE_MENU)) if (p.buttons[+b]?.pressed) agora.add(tecla)
+        // alavanca esquerda também anda pelos menus
+        if ((p.axes[1] ?? 0) < -0.6) agora.add('ArrowUp')
+        if ((p.axes[1] ?? 0) > 0.6) agora.add('ArrowDown')
+        if ((p.axes[0] ?? 0) < -0.6) agora.add('ArrowLeft')
+        if ((p.axes[0] ?? 0) > 0.6) agora.add('ArrowRight')
+      }
+      for (const tecla of agora) {
+        if (!antes.has(tecla)) window.dispatchEvent(new KeyboardEvent('keydown', { key: tecla, code: tecla }))
+      }
+      antes = agora
+    }
+    // os botões que já estavam apertados ao entrar não contam (ex.: o X que acabou a partida)
+    for (const p of navigator.getGamepads?.() ?? []) {
+      if (!p) continue
+      for (const [b, tecla] of Object.entries(CONTROLE_MENU)) if (p.buttons[+b]?.pressed) antes.add(tecla)
+    }
+    raf = requestAnimationFrame(ler)
+    return () => cancelAnimationFrame(raf)
+  }, [ativo])
+}
+
+// jeito de jogar agora (teclado, controle ou toque); muda com o último aperto
+function useModoEntrada() {
+  return useSyncExternalStore(assinarEntrada, modoEntrada, () => 'teclado' as ModoEntrada)
 }
 
 // ---------- menu de videogame: ↑ ↓ escolhem, Enter confirma, ← → mudam valores ----------
@@ -378,7 +420,8 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
   const [previa, setPrevia] = useState<string | null>(null)
   const raizRef = useRef<HTMLDivElement>(null)
   const cardRef = useRef<{ chave: string; blob: Blob } | null>(null)
-  const toque = useToque()
+  const entrada = useModoEntrada()
+  useEffect(vigiarEntrada, [])
   const pontosNaTela = useContagem(resultado?.pontos ?? 0)
 
   const nivelGuardado = useGuardado('jogo:nivel') as Nivel | null
@@ -461,6 +504,8 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
     return () => window.removeEventListener('keydown', tecla)
   })
 
+  useControleNosMenus(tela !== 'jogando' || pausado)
+
   // música dos menus sai durante a partida e volta depois
   const telaAnterior = useRef(tela)
   useEffect(() => {
@@ -542,7 +587,7 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
 
       {tela === 'inicio' && (
         <button type="button" className="jogo__tela jogo__comecar" onClick={comecar}>
-          <span className="jogo__piscar">{toque ? 'Toque na tela' : 'Aperte qualquer tecla'}</span>
+          <span className="jogo__piscar">{entrada === 'toque' ? 'Toque na tela' : 'Aperte qualquer tecla'}</span>
         </button>
       )}
 
@@ -679,20 +724,18 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
                     : 'Sem recorde ainda',
             )}
           </p>
-          <p className="jogo__dica">
-            {toque ? (
-              'Toque nas colunas embaixo da tela'
-            ) : (
-              <>
-                Teclas{' '}
-                {TECLAS.map((t) => (
-                  <kbd key={t} className="jogo__tecla">
-                    {t}
-                  </kbd>
-                ))}
-              </>
-            )}
-          </p>
+          {/* só os botões do jeito que a pessoa está jogando; no celular (toque) não precisa */}
+          {entrada !== 'toque' && (
+            <p key={entrada} className="jogo__dica jogo__muda">
+              {entrada === 'controle' ? 'Controle' : 'Teclas'}{' '}
+              {(entrada === 'controle' ? NOMES_CONTROLE : TECLAS).map((t) => (
+                <kbd key={t} className="jogo__tecla">
+                  {t}
+                </kbd>
+              ))}
+              {entrada === 'controle' && ' · Start pausa'}
+            </p>
+          )}
           <p className="jogo__dica jogo__dica--fraca">
             {px('Atraso: se você acerta no tempo e o jogo diz cedo, aumente. Fone bluetooth: +150 a +250.')}
           </p>

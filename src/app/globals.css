@@ -905,6 +905,11 @@ p {
   pointer-events: none;
 }
 
+/* camada dos textos, por cima de tudo, em pixel e sem pegar os toques */
+.jogo__palco--topo {
+  pointer-events: none;
+}
+
 /* telas do jogo no estilo NES / Master System: fundo preto, fonte pixel, menu com seta */
 .jogo__tela {
   position: absolute;

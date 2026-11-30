@@ -297,11 +297,12 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
     let raf = 0
     let ultimoTexto = 0
     const cores = [
-      cssVar('--color-red-bright'),
-      cssVar('--color-orange'),
-      cssVar('--color-mustard'),
+      // cores das colunas, da 1ª à 5ª: rosa, vermelho, amarelo, azul, laranja
       cssVar('--color-rose'),
+      cssVar('--color-red-bright'),
+      cssVar('--color-mustard'),
       cssVar('--accent-text'),
+      cssVar('--color-orange'),
     ]
     const creme = cssVar('--color-cream')
 

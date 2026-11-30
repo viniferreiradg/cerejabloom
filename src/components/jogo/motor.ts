@@ -1,6 +1,7 @@
 // Motor do jogo de ritmo: áudio (Web Audio), regras e desenho no canvas.
 // O relógio é sempre o do AudioContext — o da tela vai se descolando da música.
 
+import { modoEntrada, usarEntrada } from './entrada'
 import { liberarAudio } from './sons'
 
 export type Nivel = 'facil' | 'medio' | 'dificil'
@@ -40,6 +41,17 @@ const ALTURA_VIRTUAL = 250 // altura da pista em pixels de console
 const VISIVEL: Record<Nivel, number> = { facil: 2.1, medio: 1.7, dificil: 1.35 }
 export const TECLAS = ['a', 's', 'd', 'f', 'g']
 
+// controle (mapeamento padrão do navegador): L2, L1, R1, R2 e o botão de baixo
+// (X no PlayStation, A no Xbox, B na Nintendo) = colunas A S D F G
+export const BOTOES_CONTROLE = [6, 4, 5, 7, 0]
+export const NOMES_CONTROLE = ['L2', 'L1', 'R1', 'R2', 'X']
+const BOTAO_START = 9
+
+const MARCOS = [50, 100, 200, 300] // sequências sem errar que ganham comemoração no meio da tela
+const SEQUENCIA_GRANDE = 50 // perder uma sequência a partir daqui faz a tela tremer
+const TEMPO_MARCO = 1.6 // segundos na tela
+const TEMPO_TREMOR = 0.35
+
 function cssVar(nome: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(nome).trim()
 }
@@ -66,6 +78,10 @@ export class MotorJogo {
   // camada em resolução cheia por cima da pista pixelada: flores e rastros das notas
   // ficam com desenho suave (no celular, em pixel, ficavam pequenas e serrilhadas demais)
   private suave: HTMLCanvasElement
+  // camada de cima de todas, também em pixel: os textos (placar, avisos, marcos, YOU ROCK!!)
+  // ficam por cima das flores e dos rastros
+  private topo: HTMLCanvasElement
+  private gt: CanvasRenderingContext2D
   private gs: CanvasRenderingContext2D
   private W = 0
   private H = 0
@@ -102,7 +118,6 @@ export class MotorJogo {
 
   private cores: string[] = []
   private corCreme = '#fff'
-  private toque = false
   private fonteTexto = 'sans-serif'
   private corEscura = '#000'
   private escala = 2 // pixels da tela por pixel do jogo
@@ -119,6 +134,11 @@ export class MotorJogo {
     this.suave.setAttribute('aria-hidden', 'true')
     canvas.after(this.suave)
     this.gs = this.suave.getContext('2d')!
+    this.topo = document.createElement('canvas')
+    this.topo.className = 'jogo__palco jogo__palco--topo'
+    this.topo.setAttribute('aria-hidden', 'true')
+    this.suave.after(this.topo)
+    this.gt = this.topo.getContext('2d')!
     liberarAudio()
     this.ctx = new AudioContext({ latencyHint: 'interactive' })
     this.ganhoGuitarra = this.ctx.createGain()
@@ -174,6 +194,7 @@ export class MotorJogo {
     this.canvas.removeEventListener('pointerup', this.toqueSobe)
     this.canvas.removeEventListener('pointercancel', this.toqueSobe)
     this.suave.remove()
+    this.topo.remove()
     this.ctx.close()
   }
 
@@ -195,6 +216,8 @@ export class MotorJogo {
     this.pontos = this.combo = this.maiorCombo = 0
     this.perfeitos = this.bons = this.oks = this.erros = 0
     this.festa = null
+    this.marco = null
+    this.tremor = -1
     this.lerTema()
 
     this.inicio = this.ctx.currentTime + ANTECEDENCIA
@@ -231,6 +254,8 @@ export class MotorJogo {
   }
 
   sair() {
+    this.tremor = -1
+    this.canvas.style.transform = this.suave.style.transform = this.topo.style.transform = ''
     this.rodando = false
     this.pausado = false
     this.pararFontes()
@@ -278,7 +303,15 @@ export class MotorJogo {
     g.setTargetAtTime(ligada ? 1 : 0, this.ctx.currentTime, ligada ? 0.005 : 0.03)
   }
 
+  private marco: { valor: number; desde: number } | null = null
+  private tremor = -1 // quando começou a tremida (performance.now), ou -1
+
   private quebrarCombo() {
+    // perdeu uma sequência grande: tremidinha na tela e um som grave curto
+    if (this.combo >= SEQUENCIA_GRANDE && this.festa === null) {
+      this.tremor = performance.now()
+      this.somPerda()
+    }
     this.combo = 0
     this.guitarraLigada(false)
   }
@@ -321,6 +354,7 @@ export class MotorJogo {
     }
     this.combo++
     this.maiorCombo = Math.max(this.maiorCombo, this.combo)
+    if (MARCOS.includes(this.combo)) this.comemorarMarco()
     this.pontos += base * this.multiplicador()
     if (alvo.dur > 0) alvo.segurando = true
     this.guitarraLigada(true)
@@ -406,6 +440,8 @@ export class MotorJogo {
   }
 
   private terminar() {
+    this.tremor = -1
+    this.canvas.style.transform = this.suave.style.transform = this.topo.style.transform = ''
     this.rodando = false
     this.festa = null
     this.pararFontes()
@@ -424,6 +460,77 @@ export class MotorJogo {
       erros: this.erros,
       total,
     })
+  }
+
+  // ---------- marcos de sequência ----------
+
+  private comemorarMarco() {
+    this.marco = { valor: this.combo, desde: performance.now() }
+    for (let i = 0; i < 30; i++) {
+      const ang = Math.random() * Math.PI * 2
+      const v = 30 + Math.random() * 90
+      this.particulas.push({
+        x: this.W / 2,
+        y: this.H * 0.3,
+        vx: Math.cos(ang) * v,
+        vy: Math.sin(ang) * v - 30,
+        vida: 0.8 + Math.random() * 0.6,
+        cor: this.cores[i % this.cores.length],
+        rot: 0,
+        r: 2,
+      })
+    }
+  }
+
+  // "50 NOTAS SEGUIDAS!" no meio da tela: aparece com as pétalas e some piscando
+  private desenharMarco() {
+    if (!this.marco) return
+    const passou = (performance.now() - this.marco.desde) / 1000
+    if (passou > TEMPO_MARCO) {
+      this.marco = null
+      return
+    }
+    if (passou > TEMPO_MARCO - 0.4 && Math.floor(passou * 12) % 2) return // pisca antes de sumir
+    const cor = this.cores[Math.floor(passou * 10) % this.cores.length]
+    const linhas = [`${this.marco.valor} NOTAS`, 'SEGUIDAS!']
+    const tamanho = 8 // o mesmo tamanho dos avisos (Perfeito!, Bom...), nítido na fonte pixel
+    linhas.forEach((texto, i) => {
+      const y = Math.round(this.H * 0.26 + i * (tamanho + 4))
+      this.textoPixel(texto, this.W / 2, y, tamanho, i ? this.corCreme : cor, 'center')
+    })
+  }
+
+  // tremidinha nos dois canvas (pista em pixel e camada suave)
+  private aplicarTremor() {
+    if (this.tremor < 0) return
+    const passou = (performance.now() - this.tremor) / 1000
+    if (passou > TEMPO_TREMOR) {
+      this.tremor = -1
+      this.canvas.style.transform = this.suave.style.transform = this.topo.style.transform = ''
+      return
+    }
+    const forca = 6 * (1 - passou / TEMPO_TREMOR)
+    const deslocar = `translate(${Math.round((Math.random() - 0.5) * forca * 2)}px, ${Math.round((Math.random() - 0.5) * forca)}px)`
+    this.canvas.style.transform = this.suave.style.transform = this.topo.style.transform = deslocar
+  }
+
+  // som de "perdeu": grave, curto e caindo
+  private somPerda() {
+    const c = this.ctx
+    const t = c.currentTime
+    const o = c.createOscillator()
+    o.type = 'square'
+    o.frequency.setValueAtTime(140, t)
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.28)
+    const g = c.createGain()
+    g.gain.setValueAtTime(0.35, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3)
+    const filtro = c.createBiquadFilter()
+    filtro.type = 'lowpass'
+    filtro.frequency.value = 900
+    o.connect(filtro).connect(g).connect(this.ganhoSom)
+    o.start(t)
+    o.stop(t + 0.32)
   }
 
   // ---------- som de explosão ----------
@@ -533,15 +640,15 @@ export class MotorJogo {
 
   private lerTema() {
     const paleta = [
-      cssVar('--color-red-bright'),
-      cssVar('--color-orange'),
-      cssVar('--color-mustard'),
+      // cores das colunas, da 1ª à 5ª: rosa, vermelho, amarelo, azul, laranja
       cssVar('--color-rose'),
+      cssVar('--color-red-bright'),
+      cssVar('--color-mustard'),
       cssVar('--accent-text'),
+      cssVar('--color-orange'),
     ]
     this.cores = paleta
     this.corCreme = cssVar('--color-cream')
-    this.toque = matchMedia('(pointer: coarse)').matches
     // fonte de videogame quando a página tem (--font-pixel); senão, as da marca
     const css = getComputedStyle(this.canvas)
     const pixel = css.getPropertyValue('--font-pixel').trim()
@@ -559,6 +666,9 @@ export class MotorJogo {
     this.canvas.width = this.W
     this.canvas.height = this.H
     this.g.imageSmoothingEnabled = false
+    this.topo.width = this.W
+    this.topo.height = this.H
+    this.gt.imageSmoothingEnabled = false
     // a camada suave usa as mesmas coordenadas do jogo, só que em resolução cheia
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     this.suave.width = Math.round(r.width * dpr)
@@ -597,7 +707,40 @@ export class MotorJogo {
     return this.W / 2 + (col - (this.colunas - 1) / 2) * larguraColuna * s
   }
 
+  // ---------- controle ----------
+
+  private controleAntes: boolean[] = []
+  private startAntes = false
+
+  // lido a cada quadro: aperto e soltura de cada botão viram as mesmas ações do teclado
+  private lerControle() {
+    const pads = navigator.getGamepads?.() ?? []
+    const agora = new Array(this.colunas).fill(false)
+    let start = false
+    for (const p of pads) {
+      if (!p) continue
+      // qualquer botão ou alavanca mexida: a pessoa está de controle
+      if (p.buttons.some((b) => b.pressed) || p.axes.some((a) => Math.abs(a) > 0.6)) usarEntrada('controle')
+      BOTOES_CONTROLE.forEach((b, c) => {
+        const botao = p.buttons[b]
+        if (botao && (botao.pressed || botao.value > 0.4)) agora[c] = true // gatilhos são analógicos
+      })
+      if (p.buttons[BOTAO_START]?.pressed) start = true
+    }
+    agora.forEach((apertado, c) => {
+      if (apertado && !this.controleAntes[c]) this.pressionar(c)
+      else if (!apertado && this.controleAntes[c]) this.soltar(c)
+    })
+    this.controleAntes = agora
+    if (start && !this.startAntes && this.rodando) {
+      if (this.pausado) this.continuar()
+      else this.pausar()
+    }
+    this.startAntes = start
+  }
+
   private quadro = (ms: number) => {
+    this.lerControle()
     const dt = Math.min(0.05, (ms - (this.ultimoQuadro || ms)) / 1000)
     this.ultimoQuadro = ms
     this.atualizar(dt)
@@ -650,6 +793,7 @@ export class MotorJogo {
     const g = this.g
     g.clearRect(0, 0, this.W, this.H)
     this.gs.clearRect(0, 0, this.W, this.H)
+    this.gt.clearRect(0, 0, this.W, this.H)
     if (!this.rodando && !this.pausado) return
     const t = this.agora()
     const vis = VISIVEL[this.nivel]
@@ -702,9 +846,11 @@ export class MotorJogo {
       this.carimbar(this.disco(rAlvo + (this.brilho[c] > 0.5 ? 1 : 0), this.cores[c]), x, linha.y)
       g.globalAlpha = 1
       this.carimbar(this.disco(rAlvo, this.cores[c], 2), x, linha.y)
-      if (!this.toque) {
+      const modo = modoEntrada()
+      if (modo !== 'toque') {
+        const rotulo = modo === 'controle' ? NOMES_CONTROLE[c] : TECLAS[c].toUpperCase()
         g.globalAlpha = 0.75
-        this.textoPixel(TECLAS[c].toUpperCase(), x, linha.y + rAlvo + 5, 8, this.corCreme, 'center')
+        this.textoPixel(rotulo, x, linha.y + rAlvo + 5, 8, this.corCreme, 'center')
         g.globalAlpha = 1
       }
     }
@@ -728,12 +874,14 @@ export class MotorJogo {
     this.desenharParticulas(dt)
     this.desenharAvisos(dt, linha.y, rAlvo)
     this.desenharPlacar(t)
+    this.desenharMarco()
+    this.aplicarTremor()
     if (this.festa !== null) this.desenharFesta(t - this.festa)
   }
 
   // "YOU ROCK!!": clarão, tremida e letras trocando de cor
   private desenharFesta(passou: number) {
-    const g = this.g
+    const g = this.gt // o clarão cobre tudo, inclusive as flores
     if (passou < 0.2) {
       g.fillStyle = this.corCreme
       g.globalAlpha = this.alfa(1 - passou / 0.2)
@@ -859,7 +1007,9 @@ export class MotorJogo {
 
   // texto na fonte pixel, em coordenada inteira e tamanho múltiplo de 8 (fica nítido), com sombra
   private textoPixel(texto: string, x: number, y: number, tamanho: number, cor: string, alinhar: CanvasTextAlign) {
-    const g = this.g
+    // vai na camada de cima, com a mesma transparência que estiver valendo na pista
+    const g = this.gt
+    g.globalAlpha = this.g.globalAlpha
     g.font = `${tamanho}px ${this.fonteTexto}`
     g.textAlign = alinhar
     g.textBaseline = 'top'
