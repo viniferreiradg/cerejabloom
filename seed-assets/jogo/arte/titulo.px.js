@@ -2,7 +2,8 @@
 // A grade saiu da marca original (seed-assets/jogo/logo-cereja-tour.webp), reduzida para
 // 160px de largura: f = miolo das letras, w = fio claro, k = contorno de fora.
 // Gerar: node .claude/skills/pxl-pixel-art/bin/pxl.js build seed-assets/jogo/arte/titulo.px.js --out <pasta>
-// e copiar out/sprites/logo*.png para public/jogo/titulo/
+// e copiar out/sprites/logo*.png para public/jogo/titulo/ (a imagem de compartilhamento,
+// out/scenes/og.png gerada com --scale 5, vai para public/jogo/og.png)
 
 pal({
   k: "#5a0a1c", // contorno (vinho)
@@ -165,3 +166,12 @@ const so = (p) => (x, y) => palavra[y]?.[x] !== p
 
 sprite("logo_cereja", { base: "logo" }, clip(so(1), rect(0, 0, 160, 89, "_")))
 sprite("logo_tour", { base: "logo" }, clip(so(2), rect(0, 0, 160, 89, "_")))
+
+// ---- imagem de compartilhamento do site (Open Graph, 1200×630 com --scale 5) ----
+pal({ b: "#1c1b1a", v: "#8f0b21" })
+scene("og", { w: 240, h: 126, bg: "b" },
+  layer("moldura", box(1, 1, 238, 124, "v")),
+  layer("marca", stamp("logo", 40, 5)),
+  layer("chamada",
+    text(120, 100, "O JOGO DE RITMO", "m", { scale: 2, align: "c" }),
+    text(120, 113, "DA CEREJA BLOOM", "w", { scale: 2, align: "c" })))
