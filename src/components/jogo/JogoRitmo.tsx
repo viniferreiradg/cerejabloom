@@ -3,10 +3,11 @@
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { salvarRecorde } from '@/app/(frontend)/jogo/actions'
+import { salvarRecorde } from '@/app/(frontend)/game/actions'
 import { chavePlacar, TOPO, type Placar } from '@/lib/jogo/placar'
 import ClipeFundo from './ClipeFundo'
-import { tocarSom } from './sons'
+import { compartilhar, gerarCard, type DadosCard } from './compartilhar'
+import { audioPodeTocar, musicaMenu, tocarSom, tocarVinheta } from './sons'
 import { MotorJogo, semAcento as px, TECLAS, type Nivel, type Resultado } from './motor'
 
 export type MusicaJogo = {
@@ -26,10 +27,10 @@ type Tela = 'abertura' | 'musicas' | 'niveis' | 'jogando' | 'fim'
 
 const ANO = 2026 // ano de lançamento do jogo
 
-const NIVEIS: { id: Nivel; nome: string; colunas: number }[] = [
-  { id: 'facil', nome: 'Fácil', colunas: 3 },
-  { id: 'medio', nome: 'Médio', colunas: 4 },
-  { id: 'dificil', nome: 'Difícil', colunas: 5 },
+const NIVEIS: { id: Nivel; nome: string }[] = [
+  { id: 'facil', nome: 'Fácil' },
+  { id: 'medio', nome: 'Médio' },
+  { id: 'dificil', nome: 'Difícil' },
 ]
 
 function ler(chave: string) {
@@ -58,7 +59,11 @@ function assinar(f: () => void) {
 
 // valor guardado no navegador (no servidor é sempre null)
 function useGuardado(chave: string) {
-  return useSyncExternalStore(assinar, () => ler(chave), () => null)
+  return useSyncExternalStore(
+    assinar,
+    () => ler(chave),
+    () => null,
+  )
 }
 
 function useToque() {
@@ -78,6 +83,7 @@ type ItemMenu = {
   bloqueado?: boolean
   aoMarcar?: () => void
   volta?: boolean // som de voltar em vez do de confirmar
+  separado?: boolean // um respiro acima (ex.: "Voltar" depois da lista)
 }
 
 function confirmar(item: ItemMenu, el: HTMLElement | null) {
@@ -93,7 +99,12 @@ function confirmar(item: ItemMenu, el: HTMLElement | null) {
 // opção bloqueada: treme e não faz nada
 function negar(el: HTMLElement | null) {
   el?.animate(
-    [{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }],
+    [
+      { transform: 'translateX(0)' },
+      { transform: 'translateX(-6px)' },
+      { transform: 'translateX(6px)' },
+      { transform: 'translateX(0)' },
+    ],
     { duration: 240, easing: 'steps(4)' },
   )
 }
@@ -134,7 +145,11 @@ function MenuRetro({ itens, inicial = 0 }: { itens: ItemMenu[]; inicial?: number
   return (
     <ul className="jogo__menu">
       {itens.map((item, i) => (
-        <li key={i} style={{ '--i': i } as React.CSSProperties}>
+        <li
+          key={i}
+          className={item.separado ? 'jogo__item jogo__item--separado' : 'jogo__item'}
+          style={{ '--i': i } as React.CSSProperties}
+        >
           <button
             ref={(el) => {
               botoes.current[i] = el
@@ -263,11 +278,15 @@ function GravarNome({
   nivel,
   resultado,
   aoSalvar,
+  aoDigitar,
+  aoTerminar,
 }: {
   musica: string
   nivel: Nivel
   resultado: Resultado
   aoSalvar: (lista: Placar[string]) => void
+  aoDigitar: (nome: string) => void
+  aoTerminar: () => void
 }) {
   const [nome, setNome] = useState('')
   const [estado, setEstado] = useState<'digitando' | 'salvando' | 'salvo'>('digitando')
@@ -295,12 +314,14 @@ function GravarNome({
       tocarSom('negado')
       setAviso(r.erro)
       setEstado('digitando')
+      aoTerminar() // mesmo sem placar, dá para compartilhar
       return
     }
     tocarSom('escolher')
     setPosicao(r.posicao)
     setEstado('salvo')
     aoSalvar(r.lista)
+    aoTerminar()
   }
 
   if (estado === 'salvo') {
@@ -320,11 +341,11 @@ function GravarNome({
           disabled={estado === 'salvando'}
           onChange={(e) => {
             setAviso('')
-            setNome(
-              px(e.target.value)
-                .toUpperCase()
-                .replace(/[^A-Z0-9 ]/g, ''),
-            )
+            const limpo = px(e.target.value)
+              .toUpperCase()
+              .replace(/[^A-Z0-9 ]/g, '')
+            setNome(limpo)
+            aoDigitar(limpo.trim())
           }}
         />
         <button type="submit" disabled={estado === 'salvando'}>
@@ -344,18 +365,24 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
   const [carregada, setCarregada] = useState<string | null>(null)
   const [falha, setFalha] = useState<string | null>(null)
   const [tela, setTela] = useState<Tela>('abertura')
+  const [chegada, setChegada] = useState(true) // logo entrando junto com a vinheta (só na 1ª vez)
   const [pausado, setPausado] = useState(false)
   const [nivelEscolhido, setNivel] = useState<Nivel | null>(null)
   const [ajusteEscolhido, setAjuste] = useState<number | null>(null)
   const [resultado, setResultado] = useState<Resultado | null>(null)
   const [novoRecorde, setNovoRecorde] = useState(false)
   const [placar, setPlacar] = useState(placarInicial)
+  const [nomeJogador, setNomeJogador] = useState('')
+  const [avisoEnvio, setAvisoEnvio] = useState('')
+  const [dialogo, setDialogo] = useState(false)
+  const [previa, setPrevia] = useState<string | null>(null)
+  const raizRef = useRef<HTMLDivElement>(null)
+  const cardRef = useRef<{ chave: string; blob: Blob } | null>(null)
   const toque = useToque()
   const pontosNaTela = useContagem(resultado?.pontos ?? 0)
 
   const nivelGuardado = useGuardado('jogo:nivel') as Nivel | null
-  const nivel: Nivel =
-    nivelEscolhido ?? (NIVEIS.some((x) => x.id === nivelGuardado) ? nivelGuardado! : 'medio')
+  const nivel: Nivel = nivelEscolhido ?? (NIVEIS.some((x) => x.id === nivelGuardado) ? nivelGuardado! : 'medio')
   const ajusteGuardado = useGuardado('jogo:ajuste')
   const ajuste = ajusteEscolhido ?? (Number(ajusteGuardado) || 0)
   const recordeGuardado = useGuardado(`jogo:recorde:${musica?.slug}:${nivel}`)
@@ -392,6 +419,9 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
       setNovoRecorde(r.pontos > antigo)
       if (r.pontos > antigo) gravar(chave, String(r.pontos))
       setResultado(r)
+      setNomeJogador('')
+      setAvisoEnvio('')
+      setDialogo(false)
       setTela('fim')
     }
   }, [musica, nivel])
@@ -412,18 +442,103 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
     setTela(destino)
   }
 
+  // ao abrir: vinheta junto com a entrada do logo e depois a música dos menus. Se o
+  // navegador não deixar tocar som antes de um toque (o normal na primeira visita),
+  // a música dos menus começa no primeiro toque ou tecla.
+  useEffect(() => {
+    let vivo = true
+    const noPrimeiroToque = () => {
+      tirar()
+      musicaMenu(true)
+    }
+    const tirar = () => {
+      window.removeEventListener('pointerdown', noPrimeiroToque)
+      window.removeEventListener('keydown', noPrimeiroToque)
+    }
+    audioPodeTocar().then((pode) => {
+      if (!vivo) return
+      if (pode) {
+        musicaMenu(true, tocarVinheta())
+      } else {
+        window.addEventListener('pointerdown', noPrimeiroToque)
+        window.addEventListener('keydown', noPrimeiroToque)
+      }
+    })
+    return () => {
+      vivo = false
+      tirar()
+    }
+  }, [])
+
+  // música dos menus sai durante a partida e volta depois
+  const telaAnterior = useRef(tela)
+  useEffect(() => {
+    const antes = telaAnterior.current
+    telaAnterior.current = tela
+    if (tela === 'jogando') musicaMenu(false)
+    else if (antes === 'jogando') musicaMenu(true)
+  }, [tela])
+
   const escolherMusica = (m: MusicaJogo) => {
     setMusica(m)
     setTela('niveis')
   }
 
+  const dadosCard: DadosCard | null =
+    musica && resultado
+      ? {
+          musica: musica.titulo,
+          slug: musica.slug,
+          nivel,
+          nomeNivel: NIVEIS.find((x) => x.id === nivel)!.nome,
+          conceito: resultado.conceito,
+          pontos: resultado.pontos,
+          nome: nomeJogador || undefined,
+        }
+      : null
+  const chaveCard = dadosCard ? JSON.stringify(dadosCard) : ''
+
+  // o card fica pronto antes do toque em "Compartilhar"
+  useEffect(() => {
+    if (tela !== 'fim' || !dadosCard || cardRef.current?.chave === chaveCard) return
+    const espera = setTimeout(() => {
+      gerarCard(dadosCard, raizRef.current!)
+        .then((blob) => {
+          cardRef.current = { chave: chaveCard, blob }
+          setPrevia((antiga) => {
+            if (antiga) URL.revokeObjectURL(antiga)
+            return URL.createObjectURL(blob)
+          })
+        })
+        .catch(() => {})
+    }, 400)
+    return () => clearTimeout(espera)
+  })
+
+  const enviarCard = async () => {
+    if (!dadosCard) return
+    setAvisoEnvio('')
+    const pronto = cardRef.current?.chave === chaveCard ? cardRef.current.blob : null
+    const r = await (pronto ? Promise.resolve(pronto) : gerarCard(dadosCard, raizRef.current!))
+      .then((blob) => compartilhar(dadosCard, blob))
+      .catch(() => null)
+    setAvisoEnvio(
+      r === 'baixado'
+        ? 'Imagem baixada e link copiado!'
+        : r === 'compartilhado'
+          ? 'Link copiado! No story do Instagram, cole com o adesivo de Link.'
+          : r === 'cancelado'
+            ? ''
+            : 'Não deu para gerar a imagem',
+    )
+  }
+
   const mudarAjuste = (d: -1 | 1) => setAjuste(Math.max(-250, Math.min(250, ajuste + d * 10)))
 
-  const colunas = NIVEIS.find((x) => x.id === nivel)!.colunas
   const inicialNivel = NIVEIS.findIndex((x) => x.id === nivel)
 
   return (
-    <div className="jogo">
+    <div className="jogo" ref={raizRef}>
       {musica?.clipe && <ClipeFundo id={musica.clipe} motor={motorRef} />}
       <canvas ref={canvasRef} className="jogo__palco" aria-label="Pista do jogo" />
 
@@ -435,12 +550,46 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
       )}
 
       {tela === 'abertura' && (
-        <div className="jogo__tela jogo__tela--abertura">
+        <div
+          className={
+            chegada ? 'jogo__tela jogo__tela--abertura jogo__tela--chegada' : 'jogo__tela jogo__tela--abertura'
+          }
+        >
           <div className="jogo__coluna">
-            <h1 className="jogo__logo">
-              <Image src="/jogo/titulo/logo.png" alt="Cereja Tour" width={160} height={89} unoptimized priority />
+            {/* as duas palavras entram no ritmo da vinheta: CEREJA pela esquerda, TOUR pela
+                direita, depois um brilho passa pela marca e ela dá uma tremidinha */}
+            <h1 className="jogo__logo jogo__logo--palavras">
+              <Image
+                className="jogo__palavra jogo__palavra--esquerda"
+                src="/jogo/titulo/logo_cereja.png"
+                alt="Cereja Tour"
+                width={160}
+                height={89}
+                unoptimized
+                priority
+              />
+              <Image
+                className="jogo__palavra jogo__palavra--direita"
+                src="/jogo/titulo/logo_tour.png"
+                alt=""
+                width={160}
+                height={89}
+                unoptimized
+                priority
+              />
+              <span className="jogo__brilho" aria-hidden="true" />
             </h1>
-            <MenuRetro itens={[{ rotulo: 'New game', escolher: () => setTela('musicas') }]} />
+            <MenuRetro
+              itens={[
+                {
+                  rotulo: 'New game',
+                  escolher: () => {
+                    setChegada(false)
+                    setTela('musicas')
+                  },
+                },
+              ]}
+            />
             <p className="jogo__creditos">
               © {ANO} by <span>Cereja Bloom</span>
             </p>
@@ -466,13 +615,22 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
                 bloqueado: !f.musica,
                 escolher: () => f.musica && escolherMusica(f.musica),
               })),
-              { rotulo: 'Voltar', volta: true, escolher: () => setTela('abertura') },
+              {
+                rotulo: 'Voltar',
+                volta: true,
+                separado: true,
+                escolher: () => setTela('abertura'),
+              },
             ]}
           />
-          <button type="button" className="jogo__voltar" onClick={() => {
+          <button
+            type="button"
+            className="jogo__voltar"
+            onClick={() => {
               tocarSom('voltar')
               router.push('/')
-            }}>
+            }}
+          >
             Sair para o site
           </button>
         </div>
@@ -504,8 +662,13 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
                 ),
                 lado: mudarAjuste,
                 escolher: () => mudarAjuste(1),
+                separado: true,
               },
-              { rotulo: 'Voltar', volta: true, escolher: () => setTela('musicas') },
+              {
+                rotulo: 'Voltar',
+                volta: true,
+                escolher: () => setTela('musicas'),
+              },
             ]}
           />
           <p className="jogo__dica jogo__muda" key={`${nivel}-${pronto}`}>
@@ -520,8 +683,18 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
             )}
           </p>
           <p className="jogo__dica">
-            {toque ? 'Toque nas colunas embaixo da tela' : `Teclas ${TECLAS.map((t) => t.toUpperCase()).join(' ')}`}
-            {colunas < 5 && px(` · só as ${colunas} primeiras`)}
+            {toque ? (
+              'Toque nas colunas embaixo da tela'
+            ) : (
+              <>
+                Teclas{' '}
+                {TECLAS.map((t) => (
+                  <kbd key={t} className="jogo__tecla">
+                    {t}
+                  </kbd>
+                ))}
+              </>
+            )}
           </p>
           <p className="jogo__dica jogo__dica--fraca">
             {px('Atraso: se você acerta no tempo e o jogo diz cedo, aumente. Fone bluetooth: +150 a +250.')}
@@ -534,9 +707,16 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
           <h2 className="jogo__titulo">Pausa</h2>
           <MenuRetro
             itens={[
-              { rotulo: 'Continuar', escolher: () => motorRef.current?.continuar() },
+              {
+                rotulo: 'Continuar',
+                escolher: () => motorRef.current?.continuar(),
+              },
               { rotulo: px('Recomeçar'), escolher: () => jogar() },
-              { rotulo: 'Sair', volta: true, escolher: () => sairPara('niveis') },
+              {
+                rotulo: 'Sair',
+                volta: true,
+                escolher: () => sairPara('niveis'),
+              },
             ]}
           />
         </div>
@@ -559,7 +739,14 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
               musica={musica.slug}
               nivel={nivel}
               resultado={resultado}
-              aoSalvar={(lista) => setPlacar((p) => ({ ...p, [chavePlacar(musica.slug, nivel)]: lista }))}
+              aoSalvar={(lista) =>
+                setPlacar((p) => ({
+                  ...p,
+                  [chavePlacar(musica.slug, nivel)]: lista,
+                }))
+              }
+              aoDigitar={setNomeJogador}
+              aoTerminar={() => setDialogo(true)}
             />
           )}
           <dl className="jogo__numeros">
@@ -580,13 +767,52 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
               <dd>{resultado.erros}</dd>
             </div>
           </dl>
-          <MenuRetro
-            itens={[
-              { rotulo: 'Jogar de novo', escolher: () => jogar() },
-              { rotulo: 'Dificuldade', volta: true, escolher: () => sairPara('niveis') },
-              { rotulo: px('Músicas'), volta: true, escolher: () => sairPara('musicas') },
-            ]}
-          />
+          {!dialogo && (
+            <MenuRetro
+              itens={[
+                { rotulo: 'Jogar de novo', escolher: () => jogar() },
+                {
+                  rotulo: 'Dificuldade',
+                  volta: true,
+                  escolher: () => sairPara('niveis'),
+                },
+                {
+                  rotulo: px('Músicas'),
+                  volta: true,
+                  escolher: () => sairPara('musicas'),
+                },
+              ]}
+            />
+          )}
+          {dialogo && (
+            <div className="jogo__dialogo" role="dialog" aria-modal="true" aria-label="Compartilhar">
+              <div className="jogo__dialogo-caixa">
+                <h2 className="jogo__titulo">Desafie a galera</h2>
+                {previa && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="jogo__previa" src={previa} alt="Card com a sua pontuação" />
+                )}
+                <button type="button" className="jogo__compartilhar" onClick={enviarCard} autoFocus>
+                  Compartilhar
+                </button>
+                {avisoEnvio && (
+                  <p key={avisoEnvio} className="jogo__dica jogo__muda">
+                    {px(avisoEnvio)}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="jogo__voltar jogo__voltar--dialogo"
+                  onClick={() => {
+                    tocarSom('voltar')
+                    setDialogo(false)
+                  }}
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

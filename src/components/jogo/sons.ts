@@ -1,4 +1,5 @@
-// Sons dos menus do jogo, sintetizados em onda quadrada como nos consoles de 8/16 bits.
+// Sons dos menus do jogo, sintetizados em onda quadrada como nos consoles de 8/16 bits,
+// a vinheta da tela de entrada e a música de fundo dos menus.
 
 export type SomMenu = 'mover' | 'escolher' | 'voltar' | 'negado'
 
@@ -10,6 +11,9 @@ const SONS: Record<SomMenu, { notas: number[]; dur: number; onda: OscillatorType
   negado: { notas: [180, 140], dur: 0.08, onda: 'sawtooth', volume: 0.06 },
 }
 
+const MUSICA_MENU = '/jogo/menu.m4a' // teclados de Mar de Mármara
+const VOLUME_MENU = 0.3
+
 let ctx: AudioContext | null = null
 
 // No iPhone, o som do Web Audio sai como "toque" e some com a chave do silencioso.
@@ -19,21 +23,35 @@ export function liberarAudio() {
   if (sessao && sessao.type !== 'playback') sessao.type = 'playback'
 }
 
-export function tocarSom(nome: SomMenu) {
+function obterCtx() {
   try {
     liberarAudio()
     ctx ??= new AudioContext()
     if (ctx.state === 'suspended') ctx.resume()
+    return ctx
   } catch {
-    return // navegador sem áudio: segue em silêncio
+    return null // navegador sem áudio: segue em silêncio
   }
+}
+
+// o navegador deixa tocar som agora (sem esperar um toque do jogador)?
+export async function audioPodeTocar() {
+  const c = obterCtx()
+  if (!c) return false
+  if (c.state !== 'running') await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 300))])
+  return c.state === 'running'
+}
+
+export function tocarSom(nome: SomMenu) {
+  const c = obterCtx()
+  if (!c) return
   const { notas, dur, onda, volume } = SONS[nome]
-  const ini = ctx.currentTime + 0.005
-  const ganho = ctx.createGain()
-  ganho.connect(ctx.destination)
+  const ini = c.currentTime + 0.005
+  const ganho = c.createGain()
+  ganho.connect(c.destination)
   notas.forEach((f, i) => {
     const t = ini + i * dur
-    const o = ctx!.createOscillator()
+    const o = c.createOscillator()
     o.type = onda
     o.frequency.setValueAtTime(f, t)
     ganho.gain.setValueAtTime(volume, t)
@@ -42,4 +60,139 @@ export function tocarSom(nome: SomMenu) {
     o.start(t)
     o.stop(t + dur)
   })
+}
+
+// ---------- vinheta da entrada ----------
+// O dedilhado do começo de Mar de Mármara (Lá, Dó, Sol, Lá / Lá, Dó, Sol, Mi) em
+// chiptune: melodia em onda "pulso" de 25% (o timbre do NES), um eco mais fraco
+// logo atrás, baixo em onda triangular e um chiado de prato no final.
+
+// [nota MIDI, duração em colcheias]
+const MELODIA: [number, number][] = [
+  [57, 1], [60, 1], [67, 1], [69, 1],
+  [57, 1], [60, 1], [67, 1], [64, 1],
+  [69, 0.5], [72, 0.5], [76, 0.5], [81, 5],
+]
+const BAIXO: [number, number][] = [
+  [45, 2], [45, 2], [43, 2], [43, 2],
+  [45, 6.5],
+]
+const COLCHEIA = 0.16 // segundos
+
+const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12)
+
+// onda quadrada "estreita" (ciclo de trabalho de 25%), montada pela série de Fourier
+function pulso(c: AudioContext, ciclo: number) {
+  const n = 32
+  const real = new Float32Array(n)
+  const imag = new Float32Array(n)
+  for (let k = 1; k < n; k++) imag[k] = (2 / (k * Math.PI)) * Math.sin(k * Math.PI * ciclo)
+  return c.createPeriodicWave(real, imag)
+}
+
+function voz(
+  c: AudioContext,
+  notas: [number, number][],
+  ini: number,
+  forma: PeriodicWave | OscillatorType,
+  volume: number,
+  vibratoNoFim = false,
+) {
+  const saida = c.createGain()
+  saida.gain.value = 0
+  saida.connect(c.destination)
+  const o = c.createOscillator()
+  if (typeof forma === 'string') o.type = forma as OscillatorType
+  else o.setPeriodicWave(forma)
+  o.connect(saida)
+  let t = ini
+  notas.forEach(([midi, dur], i) => {
+    const d = dur * COLCHEIA
+    o.frequency.setValueAtTime(hz(midi), t)
+    saida.gain.setValueAtTime(volume, t)
+    if (i === notas.length - 1) {
+      if (vibratoNoFim) {
+        for (let v = 0.15; v < d; v += 0.06) {
+          o.frequency.setValueAtTime(hz(midi) * (Math.floor(v / 0.06) % 2 ? 1.012 : 0.988), t + v)
+        }
+      }
+      saida.gain.setValueAtTime(volume, t + d * 0.4)
+      saida.gain.linearRampToValueAtTime(0, t + d)
+    } else {
+      saida.gain.setValueAtTime(volume * 0.6, t + d * 0.7)
+    }
+    t += d
+  })
+  o.start(ini)
+  o.stop(t + 0.05)
+  return t - ini
+}
+
+function prato(c: AudioContext, quando: number) {
+  const dur = 1
+  const buf = c.createBuffer(1, Math.floor(c.sampleRate * dur), c.sampleRate)
+  const d = buf.getChannelData(0)
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+  const r = c.createBufferSource()
+  r.buffer = buf
+  const filtro = c.createBiquadFilter()
+  filtro.type = 'highpass'
+  filtro.frequency.value = 5000
+  const g = c.createGain()
+  g.gain.setValueAtTime(0.12, quando)
+  g.gain.exponentialRampToValueAtTime(0.001, quando + dur)
+  r.connect(filtro).connect(g).connect(c.destination)
+  r.start(quando)
+}
+
+// toca a vinheta e devolve quantos segundos ela dura
+export function tocarVinheta() {
+  const c = obterCtx()
+  if (!c) return 0
+  const ini = c.currentTime + 0.05
+  const dur = voz(c, MELODIA, ini, pulso(c, 0.25), 0.1, true)
+  voz(c, MELODIA, ini + COLCHEIA / 2, pulso(c, 0.125), 0.035) // eco
+  voz(c, BAIXO, ini, 'triangle', 0.22)
+  const finalDaMelodia = MELODIA.slice(0, -1).reduce((s, [, d]) => s + d, 0) * COLCHEIA
+  prato(c, ini + finalDaMelodia)
+  return dur
+}
+
+// ---------- música de fundo dos menus ----------
+
+// guardada na página (e não só neste arquivo) para nunca existir uma segunda cópia tocando
+// por cima, nem quando o código é recarregado durante o desenvolvimento
+type Musica = { el: HTMLAudioElement; ganho: GainNode; ctx: AudioContext; ligada: boolean }
+const pagina = globalThis as typeof globalThis & { __musicaMenu?: Musica }
+
+// liga ou desliga (com fade) a música dos menus; `atraso` espera antes de subir o volume.
+// O play() precisa acontecer num toque/tecla do jogador, por isso começa mudo e só depois sobe.
+export function musicaMenu(ligar: boolean, atraso = 0) {
+  if (!pagina.__musicaMenu) {
+    const c = obterCtx()
+    if (!c || !ligar) return
+    const el = new Audio(MUSICA_MENU)
+    el.loop = true
+    el.preload = 'auto'
+    const ganho = c.createGain()
+    ganho.gain.value = 0
+    c.createMediaElementSource(el).connect(ganho).connect(c.destination)
+    pagina.__musicaMenu = { el, ganho, ctx: c, ligada: false }
+  }
+  const musica = pagina.__musicaMenu
+  const { el, ganho, ctx: c } = musica
+  musica.ligada = ligar
+  const t = c.currentTime
+  ganho.gain.cancelScheduledValues(t)
+  ganho.gain.setValueAtTime(ganho.gain.value, t)
+  if (ligar) {
+    el.play().catch(() => {})
+    ganho.gain.setValueAtTime(ganho.gain.value, t + atraso)
+    ganho.gain.linearRampToValueAtTime(VOLUME_MENU, t + atraso + 1.5)
+  } else {
+    ganho.gain.linearRampToValueAtTime(0, t + 0.6)
+    setTimeout(() => {
+      if (!musica.ligada) el.pause()
+    }, 700)
+  }
 }

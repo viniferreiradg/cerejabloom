@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
   // bio do Spotify, etc.) — mantidos pra não quebrar o que já foi compartilhado.
   async redirects() {
     return [
+      // o jogo nasceu em /jogo; o endereço ficou /game
+      { source: '/jogo', destination: '/game', permanent: true },
       {
         source: '/mar-de-marmara',
         destination: 'https://ditto.fm/mar-de-marmara',

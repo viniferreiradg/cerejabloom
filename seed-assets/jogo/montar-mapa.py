@@ -1,5 +1,5 @@
 """
-Transforma a gravação feita em /jogo/gravar no mapa do jogo.
+Transforma a gravação feita em /game/gravar no mapa do jogo.
 
 Uso:
   python montar-mapa.py <pasta-da-musica> <guitarra.m4a> <saida.json>

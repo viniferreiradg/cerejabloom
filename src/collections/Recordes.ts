@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 
-// Placar do jogo (/jogo). Os recordes são gravados pelo próprio jogo, pelo
+// Placar do jogo (/game). Os recordes são gravados pelo próprio jogo, pelo
 // servidor (src/lib/jogo/recordes.ts); aqui no admin dá para apagar algum
 // nome indevido.
 export const Recordes: CollectionConfig = {

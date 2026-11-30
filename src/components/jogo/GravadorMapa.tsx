@@ -70,7 +70,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         fetch(musica.base).then((r) => r.arrayBuffer()),
         fetch(musica.guitarra).then((r) => r.arrayBuffer()),
         fetch(musica.mapa).then((r) => r.json()),
-        fetch(`/jogo/gravar/salvar?slug=${musica.slug}`).then((r) => r.json()),
+        fetch(`/game/gravar/salvar?slug=${musica.slug}`).then((r) => r.json()),
       ])
       const [base, guitarra] = await Promise.all([ctx.decodeAudioData(ab), ctx.decodeAudioData(ag)])
       if (!vivo) return
@@ -140,7 +140,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       })),
     }
     try {
-      const r = await fetch('/jogo/gravar/salvar', {
+      const r = await fetch('/game/gravar/salvar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(corpo),

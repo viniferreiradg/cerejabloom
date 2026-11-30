@@ -63,6 +63,10 @@ export class MotorJogo {
 
   private canvas: HTMLCanvasElement
   private g: CanvasRenderingContext2D
+  // camada em resolução cheia por cima da pista pixelada: flores e rastros das notas
+  // ficam com desenho suave (no celular, em pixel, ficavam pequenas e serrilhadas demais)
+  private suave: HTMLCanvasElement
+  private gs: CanvasRenderingContext2D
   private W = 0
   private H = 0
   private raf = 0
@@ -110,6 +114,11 @@ export class MotorJogo {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     this.g = canvas.getContext('2d')!
+    this.suave = document.createElement('canvas')
+    this.suave.className = 'jogo__palco jogo__palco--suave'
+    this.suave.setAttribute('aria-hidden', 'true')
+    canvas.after(this.suave)
+    this.gs = this.suave.getContext('2d')!
     liberarAudio()
     this.ctx = new AudioContext({ latencyHint: 'interactive' })
     this.ganhoGuitarra = this.ctx.createGain()
@@ -164,6 +173,7 @@ export class MotorJogo {
     this.canvas.removeEventListener('pointerdown', this.toqueDesce)
     this.canvas.removeEventListener('pointerup', this.toqueSobe)
     this.canvas.removeEventListener('pointercancel', this.toqueSobe)
+    this.suave.remove()
     this.ctx.close()
   }
 
@@ -549,6 +559,11 @@ export class MotorJogo {
     this.canvas.width = this.W
     this.canvas.height = this.H
     this.g.imageSmoothingEnabled = false
+    // a camada suave usa as mesmas coordenadas do jogo, só que em resolução cheia
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    this.suave.width = Math.round(r.width * dpr)
+    this.suave.height = Math.round(r.height * dpr)
+    this.gs.setTransform(this.escala * dpr, 0, 0, this.escala * dpr, 0, 0)
   }
 
   private geometria() {
@@ -620,33 +635,6 @@ export class MotorJogo {
     })
   }
 
-  // flor de cerejeira com contorno escuro; `giro` em 5 passos (a flor se repete a cada 72°)
-  private florSprite(r: number, cor: string, giro: number) {
-    const lado = r * 2 + 2
-    const c = lado / 2
-    const rot = (giro * Math.PI * 2) / 25
-    const passo = (Math.PI * 2) / 5
-    const dentro = (x: number, y: number) => {
-      const dx = x + 0.5 - c
-      const dy = y + 0.5 - c
-      const d = Math.hypot(dx, dy)
-      if (d <= Math.max(1, r * 0.3)) return 'miolo'
-      let fi = (Math.atan2(dy, dx) - rot) % passo
-      if (fi < 0) fi += passo
-      fi -= passo / 2
-      if (d > r * (0.5 + 0.5 * Math.cos(fi * 2.4))) return null
-      if (r >= 5 && Math.abs(fi) < 0.13 && d > r * 0.78) return null // pontinha recortada
-      return 'petala'
-    }
-    return this.sprite(`flor:${r}:${cor}:${giro}`, lado, (x, y) => {
-      const o = dentro(x, y)
-      if (o === 'miolo') return this.corCreme
-      if (o === 'petala') return cor
-      const vizinha = dentro(x - 1, y) || dentro(x + 1, y) || dentro(x, y - 1) || dentro(x, y + 1)
-      return vizinha ? this.corEscura : null
-    })
-  }
-
   private carimbar(img: HTMLCanvasElement, x: number, y: number) {
     this.g.drawImage(img, Math.round(x - img.width / 2), Math.round(y - img.height / 2))
   }
@@ -661,6 +649,7 @@ export class MotorJogo {
   private desenhar(dt: number) {
     const g = this.g
     g.clearRect(0, 0, this.W, this.H)
+    this.gs.clearRect(0, 0, this.W, this.H)
     if (!this.rodando && !this.pausado) return
     const t = this.agora()
     const vis = VISIVEL[this.nivel]
@@ -731,10 +720,9 @@ export class MotorJogo {
       if (n.estado === 'acertou' || d < -0.3 || this.festa !== null) continue
       const { s, y } = this.projetar(d)
       const fade = Math.min(1, (vis - d) / 0.35)
-      g.globalAlpha = this.alfa(n.estado === 'errou' ? 0.3 * fade : fade)
-      const r = Math.max(2, Math.round(larguraColuna * 0.36 * s))
-      this.carimbar(this.florSprite(r, this.cores[n.col], Math.floor(n.t * 6) % 5), this.xColuna(n.col, s), y)
-      g.globalAlpha = 1
+      this.gs.globalAlpha = n.estado === 'errou' ? 0.3 * fade : fade
+      this.flor(this.xColuna(n.col, s), y, larguraColuna * 0.36 * s, this.cores[n.col], n.t * 1.7)
+      this.gs.globalAlpha = 1
     }
 
     this.desenharParticulas(dt)
@@ -753,35 +741,69 @@ export class MotorJogo {
       g.globalAlpha = 1
     }
     const tremor = passou < 0.6 ? Math.round((Math.random() - 0.5) * 6) : 0
-    const tamanho = this.W < 340 ? 16 : 32 // 10 letras de 32 px precisam de ~320 px
     const cor = this.cores[Math.floor(passou * 10) % this.cores.length]
-    const y = Math.round(this.H * 0.42 - tamanho / 2)
-    this.textoPixel('YOU ROCK!!', this.W / 2 + tremor, y + tremor, tamanho, cor, 'center')
+    // cada letra da fonte pixel ocupa a largura do tamanho: numa linha se couber,
+    // senão em duas ("YOU" / "ROCK!!"), sempre no maior tamanho que cabe na tela
+    const cabe = (letras: number, t: number) => letras * t + 8 <= this.W
+    const umaLinha = [32, 16].find((t) => cabe(10, t))
+    const linhas = umaLinha ? ['YOU ROCK!!'] : ['YOU', 'ROCK!!']
+    const tamanho = umaLinha ?? [32, 16, 8].find((t) => cabe(6, t)) ?? 8
+    const alto = linhas.length * tamanho + (linhas.length - 1) * 6
+    linhas.forEach((texto, i) => {
+      const y = Math.round(this.H * 0.42 - alto / 2 + i * (tamanho + 6))
+      this.textoPixel(texto, this.W / 2 + tremor, y + tremor, tamanho, cor, 'center')
+    })
   }
 
-  // nota longa: uma faixa montada linha a linha
+  // nota longa: faixa que afina com a perspectiva; brilha enquanto está sendo segurada
   private desenharCauda(n: Nota, t: number, vis: number) {
-    const g = this.g
+    const g = this.gs
     const ini = Math.max(n.segurando ? 0 : n.t - t, -0.3)
     const fim = Math.min(n.t + n.dur - t, vis)
     if (fim <= ini) return
-    const ya = Math.round(this.projetar(ini).y)
-    const yb = Math.round(this.projetar(fim).y)
+    const a = this.projetar(ini)
+    const b = this.projetar(fim)
     const { larguraColuna } = this.geometria()
-    g.globalAlpha = n.estado === 'errou' ? 0.25 : n.segurando ? 1 : 0.75
-    for (let y = yb; y <= ya; y++) {
-      const s = this.escalaNoY(y)
-      const x = Math.round(this.xColuna(n.col, s))
-      const w = Math.max(1, Math.round(larguraColuna * 0.1 * s))
-      g.fillStyle = this.cores[n.col]
-      g.fillRect(x - w, y, w * 2, 1)
-      // segurando: um fio claro correndo pelo meio
-      if (n.segurando && (y + Math.floor(t * 30)) % 4 < 2) {
-        g.fillStyle = this.corCreme
-        g.fillRect(x, y, 1, 1)
-      }
+    const w = larguraColuna * 0.1
+    g.save()
+    g.globalAlpha = n.estado === 'errou' ? 0.2 : n.segurando ? 0.95 : 0.6
+    g.fillStyle = this.cores[n.col]
+    if (n.segurando) {
+      g.shadowColor = this.cores[n.col]
+      g.shadowBlur = 18
     }
-    g.globalAlpha = 1
+    g.beginPath()
+    g.moveTo(this.xColuna(n.col, a.s) - w * a.s, a.y)
+    g.lineTo(this.xColuna(n.col, a.s) + w * a.s, a.y)
+    g.lineTo(this.xColuna(n.col, b.s) + w * b.s, b.y)
+    g.lineTo(this.xColuna(n.col, b.s) - w * b.s, b.y)
+    g.closePath()
+    g.fill()
+    g.restore()
+  }
+
+  // flor de cerejeira: 5 pétalas com a pontinha recortada
+  private flor(x: number, y: number, r: number, cor: string, giro: number) {
+    const g = this.gs
+    g.save()
+    g.translate(x, y)
+    g.rotate(giro)
+    g.fillStyle = cor
+    for (let i = 0; i < 5; i++) {
+      g.rotate((Math.PI * 2) / 5)
+      g.beginPath()
+      g.moveTo(0, 0)
+      g.bezierCurveTo(-r * 0.62, -r * 0.35, -r * 0.5, -r * 0.98, -r * 0.14, -r)
+      g.lineTo(0, -r * 0.84)
+      g.lineTo(r * 0.14, -r)
+      g.bezierCurveTo(r * 0.5, -r * 0.98, r * 0.62, -r * 0.35, 0, 0)
+      g.fill()
+    }
+    g.fillStyle = this.corCreme
+    g.beginPath()
+    g.arc(0, 0, r * 0.2, 0, Math.PI * 2)
+    g.fill()
+    g.restore()
   }
 
   private explodir(col: number, qtd = 9) {

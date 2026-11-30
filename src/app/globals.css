@@ -852,7 +852,7 @@ p {
 }
 
 /* ============================================
-   Jogo (/jogo)
+   Jogo (/game)
    ============================================ */
 .jogo {
   position: fixed;
@@ -899,6 +899,12 @@ p {
   image-rendering: pixelated;
 }
 
+/* camada das flores e rastros: desenho suave, por cima, sem pegar os toques */
+.jogo__palco--suave {
+  image-rendering: auto;
+  pointer-events: none;
+}
+
 /* telas do jogo no estilo NES / Master System: fundo preto, fonte pixel, menu com seta */
 .jogo__tela {
   position: absolute;
@@ -909,6 +915,7 @@ p {
   justify-content: safe center;
   gap: clamp(0.6rem, 3vh, 2rem);
   padding: var(--gutter);
+  overflow-x: hidden; /* as palavras do logo entram de fora da tela */
   overflow-y: auto;
   background: var(--color-black);
   font-family: var(--font-pixel), monospace;
@@ -917,7 +924,7 @@ p {
   text-align: center;
   text-transform: uppercase;
   color: var(--color-cream);
-  animation: jogo-cortina 0.32s steps(4) both;
+  animation: jogo-cortina 0.32s steps(4, jump-none) both;
 }
 
 /* pausa: a pista continua aparecendo por trás */
@@ -934,7 +941,123 @@ p {
   width: min(640px, 88vw);
   height: auto;
   image-rendering: pixelated;
-  animation: jogo-descer 0.7s steps(7) both;
+  animation: jogo-descer 0.7s steps(7, jump-none) both;
+}
+
+/* logo da entrada montado com as duas palavras empilhadas */
+.jogo__logo--palavras {
+  position: relative;
+}
+
+.jogo__logo--palavras .jogo__palavra--direita {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* faixa de brilho recortada no formato da marca */
+.jogo__brilho {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 42%,
+    var(--color-cream) 42% 47%,
+    transparent 47% 50%,
+    var(--color-cream) 50% 52%,
+    transparent 52%
+  );
+  background-size: 300% 100%;
+  -webkit-mask: url("/jogo/titulo/logo.png") center / 100% 100% no-repeat;
+  mask: url("/jogo/titulo/logo.png") center / 100% 100% no-repeat;
+}
+
+/* chegada, no tempo da vinheta (colcheia de 0,16 s):
+   compasso 1 = CEREJA pela esquerda, compasso 2 = TOUR pela direita,
+   final = brilho passando e uma tremidinha na nota longa */
+.jogo__tela--chegada {
+  animation: none;
+}
+
+.jogo__tela--chegada .jogo__logo--palavras {
+  animation: jogo-tremer 0.3s steps(6, jump-none) 1.55s both;
+}
+
+.jogo__tela--chegada .jogo__palavra--esquerda {
+  animation: jogo-da-esquerda 0.6s steps(8, jump-none) 0.05s both;
+}
+
+.jogo__tela--chegada .jogo__palavra--direita {
+  animation: jogo-da-direita 0.6s steps(8, jump-none) 0.69s both;
+}
+
+.jogo__tela--chegada .jogo__brilho {
+  animation: jogo-brilho 0.5s steps(10, jump-none) 1.33s both;
+}
+
+.jogo__tela--chegada .jogo__item {
+  animation-delay: calc(1.9s + var(--i, 0) * 70ms);
+}
+
+.jogo__tela--chegada .jogo__creditos {
+  animation: jogo-entrar 0.24s steps(3, jump-none) 2s both;
+}
+
+.jogo__tela--chegada .jogo__recordes {
+  animation-delay: 2.1s;
+}
+
+@keyframes jogo-da-esquerda {
+  from {
+    transform: translateX(-100vw);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes jogo-da-direita {
+  from {
+    transform: translateX(100vw);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes jogo-brilho {
+  from {
+    opacity: 1;
+    background-position: 100% 0;
+  }
+  90% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    background-position: 0 0;
+  }
+}
+
+@keyframes jogo-tremer {
+  0%,
+  100% {
+    transform: none;
+  }
+  20% {
+    transform: translate(-4px, 2px);
+  }
+  40% {
+    transform: translate(4px, -2px);
+  }
+  60% {
+    transform: translate(-3px, -1px);
+  }
+  80% {
+    transform: translate(3px, 1px);
+  }
 }
 
 /* nas outras telas a marca fica pequena, em cima */
@@ -950,6 +1073,7 @@ p {
   font-size: clamp(1.1rem, 4vw, 1.75rem);
   line-height: 1.3;
   color: var(--color-mustard);
+  margin-bottom: clamp(0.5rem, 2.5vh, 1.5rem);
 }
 
 .jogo__subtitulo {
@@ -967,9 +1091,13 @@ p {
   list-style: none;
 }
 
-.jogo__menu li {
-  animation: jogo-entrar 0.24s steps(3) both;
+.jogo__item {
+  animation: jogo-entrar 0.24s steps(3, jump-none) both;
   animation-delay: calc(0.2s + var(--i, 0) * 70ms);
+}
+
+.jogo__item--separado {
+  margin-top: 1.25rem;
 }
 
 .jogo__opcao {
@@ -1038,6 +1166,25 @@ p {
   font-size: 0.75em;
 }
 
+/* tecla do teclado num quadradinho de pixel */
+.jogo__tecla {
+  display: inline-block;
+  min-width: 2em;
+  margin: 0.25em 0.3em;
+  padding: 0.35em 0.3em 0.3em;
+  font: inherit;
+  line-height: 1;
+  text-align: center;
+  color: var(--color-cream);
+  background: var(--color-charcoal);
+  box-shadow:
+    inset -2px -2px 0 0 var(--color-black),
+    0 -2px 0 0 var(--color-cream),
+    0 2px 0 0 var(--color-cream),
+    -2px 0 0 0 var(--color-cream),
+    2px 0 0 0 var(--color-cream);
+}
+
 .jogo__dica--fraca {
   color: var(--fg-muted);
 }
@@ -1065,7 +1212,7 @@ p {
   line-height: 1;
   color: var(--color-red-bright);
   text-shadow: 0.06em 0.06em 0 var(--color-red-dark);
-  animation: jogo-carimbo 0.4s steps(4) 0.25s both;
+  animation: jogo-carimbo 0.4s steps(4, jump-none) 0.25s both;
 }
 
 .jogo__pontos {
@@ -1141,7 +1288,7 @@ p {
     0 3px 0 0 var(--color-red-dark),
     -3px 0 0 0 var(--color-red-dark),
     3px 0 0 0 var(--color-red-dark);
-  animation: jogo-cortina 0.4s steps(5) 0.5s both;
+  animation: jogo-cortina 0.4s steps(5, jump-none) 0.5s both;
 }
 
 .jogo__recordes-titulo {
@@ -1200,7 +1347,7 @@ p {
   display: grid;
   grid-template-columns: 2.2em 1fr auto;
   gap: 0.75em;
-  animation: jogo-entrar 0.2s steps(3) both;
+  animation: jogo-entrar 0.2s steps(3, jump-none) both;
   animation-delay: calc(var(--i, 0) * 50ms);
 }
 
@@ -1282,10 +1429,66 @@ p {
   color: var(--color-mustard);
 }
 
+/* dialog de compartilhar, depois de salvar o nome */
+.jogo__dialogo {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--gutter);
+  background: rgba(28, 27, 26, 0.9);
+  animation: jogo-cortina 0.32s steps(4, jump-none) both;
+}
+
+.jogo__dialogo-caixa {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  max-height: 100%;
+  padding: 1.5rem;
+  overflow-y: auto;
+  /* cinza escuro (creme bem transparente sobre o preto) para destacar a caixa do fundo */
+  background: rgba(249, 248, 237, 0.08);
+}
+
+.jogo__previa {
+  width: auto;
+  height: min(46vh, 420px);
+}
+
+/* o botão grande e vermelho, no estilo do "Salvar" */
+.jogo__compartilhar {
+  padding: 1rem 1.75rem;
+  border: 0;
+  background: var(--color-red);
+  box-shadow: inset -4px -4px 0 0 var(--color-red-dark);
+  font: inherit;
+  font-size: clamp(0.95rem, 3.2vw, 1.25rem);
+  color: var(--color-cream);
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.jogo__compartilhar:hover {
+  background: var(--color-red-bright);
+}
+
+.jogo__compartilhar:focus-visible {
+  outline: 2px dashed var(--color-mustard);
+  outline-offset: 4px;
+}
+
+.jogo__voltar--dialogo {
+  position: static;
+}
+
 /* valor que acabou de mudar: pisca maior e volta */
 .jogo__muda {
   display: inline-block;
-  animation: jogo-pulo 0.3s steps(3) both;
+  animation: jogo-pulo 0.3s steps(3, jump-none) both;
 }
 
 @keyframes jogo-cortina {
@@ -1350,13 +1553,18 @@ p {
 @media (prefers-reduced-motion: reduce) {
   .jogo__tela,
   .jogo__logo img,
-  .jogo__menu li,
+  .jogo__item,
   .jogo__lista li,
   .jogo__recordes,
   .jogo__muda,
   .jogo__conceito,
   .jogo__opcao[aria-current="true"]::before,
-  .jogo__recorde {
+  .jogo__recorde,
+  .jogo__tela--chegada .jogo__logo--palavras,
+  .jogo__tela--chegada .jogo__palavra--esquerda,
+  .jogo__tela--chegada .jogo__palavra--direita,
+  .jogo__tela--chegada .jogo__brilho,
+  .jogo__tela--chegada .jogo__creditos {
     animation: none;
   }
 }
@@ -1386,7 +1594,7 @@ p {
   background: var(--color-cream);
 }
 
-/* Gravador de mapa (/jogo/gravar, só local) */
+/* Gravador de mapa (/game/gravar, só local) */
 .gravador {
   max-width: var(--container);
   margin: 0 auto;

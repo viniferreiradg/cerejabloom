@@ -2,7 +2,7 @@
 // A grade saiu da marca original (seed-assets/jogo/logo-cereja-tour.webp), reduzida para
 // 160px de largura: f = miolo das letras, w = fio claro, k = contorno de fora.
 // Gerar: node .claude/skills/pxl-pixel-art/bin/pxl.js build seed-assets/jogo/arte/titulo.px.js --out <pasta>
-// e copiar out/sprites/logo.png para public/jogo/titulo/logo.png
+// e copiar out/sprites/logo*.png para public/jogo/titulo/
 
 pal({
   k: "#5a0a1c", // contorno (vinho)
@@ -120,3 +120,48 @@ const cromado = (y0, h) => [
 sprite("logo", { w: 160, h: 89 },
   GRADE,
   clip(miolo, ...cromado(3, CORTE - 3), ...cromado(CORTE, 89 - CORTE - 3)))
+
+// ---- as duas palavras separadas, para a animação de entrada ----
+// cada miolo de letra pertence a CEREJA ou TOUR pela altura do seu centro; o fio e o
+// contorno vão para a palavra da letra mais próxima
+const ALT = linhas.length
+const LARG = linhas[0].length
+const palavra = Array.from({ length: ALT }, () => new Array(LARG).fill(0))
+const fila = []
+for (let y = 0; y < ALT; y++) {
+  for (let x = 0; x < LARG; x++) {
+    if (!miolo(x, y) || palavra[y][x]) continue
+    const letra = [[x, y]]
+    palavra[y][x] = -1
+    for (let i = 0; i < letra.length; i++) {
+      const [a, b] = letra[i]
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (miolo(a + dx, b + dy) && !palavra[b + dy][a + dx]) {
+          palavra[b + dy][a + dx] = -1
+          letra.push([a + dx, b + dy])
+        }
+      }
+    }
+    const meio = letra.reduce((s, [, b]) => s + b, 0) / letra.length
+    for (const [a, b] of letra) {
+      palavra[b][a] = meio < CORTE ? 1 : 2
+      fila.push([a, b])
+    }
+  }
+}
+for (let i = 0; i < fila.length; i++) {
+  const [a, b] = fila[i]
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const x = a + dx
+      const y = b + dy
+      if (y < 0 || y >= ALT || x < 0 || x >= LARG || palavra[y][x] || linhas[y][x] === ".") continue
+      palavra[y][x] = palavra[b][a]
+      fila.push([x, y])
+    }
+  }
+}
+const so = (p) => (x, y) => palavra[y]?.[x] !== p
+
+sprite("logo_cereja", { base: "logo" }, clip(so(1), rect(0, 0, 160, 89, "_")))
+sprite("logo_tour", { base: "logo" }, clip(so(2), rect(0, 0, 160, 89, "_")))
