@@ -7,7 +7,7 @@ import { salvarRecorde } from '@/app/(frontend)/game/actions'
 import { chavePlacar, TOPO, type Placar } from '@/lib/jogo/placar'
 import ClipeFundo from './ClipeFundo'
 import { compartilhar, gerarCard, type DadosCard } from './compartilhar'
-import { audioPodeTocar, musicaMenu, tocarSom, tocarVinheta } from './sons'
+import { musicaMenu, tocarSom, tocarVinheta } from './sons'
 import { MotorJogo, semAcento as px, TECLAS, type Nivel, type Resultado } from './motor'
 
 export type MusicaJogo = {
@@ -23,7 +23,7 @@ export type MusicaJogo = {
 // música da lista; sem `musica` ela aparece bloqueada
 export type FaixaJogo = { titulo: string; musica?: MusicaJogo }
 
-type Tela = 'abertura' | 'musicas' | 'niveis' | 'jogando' | 'fim'
+type Tela = 'inicio' | 'abertura' | 'musicas' | 'niveis' | 'jogando' | 'fim'
 
 const ANO = 2026 // ano de lançamento do jogo
 
@@ -364,8 +364,8 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
   const [musica, setMusica] = useState<MusicaJogo | null>(null)
   const [carregada, setCarregada] = useState<string | null>(null)
   const [falha, setFalha] = useState<string | null>(null)
-  const [tela, setTela] = useState<Tela>('abertura')
-  const [chegada, setChegada] = useState(true) // logo entrando junto com a vinheta (só na 1ª vez)
+  const [tela, setTela] = useState<Tela>('inicio')
+  const [chegada, setChegada] = useState(false) // logo entrando junto com a vinheta (só na 1ª vez)
   const [pausado, setPausado] = useState(false)
   const [nivelEscolhido, setNivel] = useState<Nivel | null>(null)
   const [ajusteEscolhido, setAjuste] = useState<number | null>(null)
@@ -442,33 +442,24 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
     setTela(destino)
   }
 
-  // ao abrir: vinheta junto com a entrada do logo e depois a música dos menus. Se o
-  // navegador não deixar tocar som antes de um toque (o normal na primeira visita),
-  // a música dos menus começa no primeiro toque ou tecla.
+  // "aperte qualquer tecla": o navegador só deixa tocar som depois de um toque ou tecla,
+  // então a vinheta, a entrada do logo e a música dos menus começam aqui
+  const comecar = () => {
+    musicaMenu(true, tocarVinheta())
+    setChegada(true)
+    setTela('abertura')
+  }
+
   useEffect(() => {
-    let vivo = true
-    const noPrimeiroToque = () => {
-      tirar()
-      musicaMenu(true)
+    if (tela !== 'inicio') return
+    const tecla = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
+      e.preventDefault()
+      comecar()
     }
-    const tirar = () => {
-      window.removeEventListener('pointerdown', noPrimeiroToque)
-      window.removeEventListener('keydown', noPrimeiroToque)
-    }
-    audioPodeTocar().then((pode) => {
-      if (!vivo) return
-      if (pode) {
-        musicaMenu(true, tocarVinheta())
-      } else {
-        window.addEventListener('pointerdown', noPrimeiroToque)
-        window.addEventListener('keydown', noPrimeiroToque)
-      }
-    })
-    return () => {
-      vivo = false
-      tirar()
-    }
-  }, [])
+    window.addEventListener('keydown', tecla)
+    return () => window.removeEventListener('keydown', tecla)
+  })
 
   // música dos menus sai durante a partida e volta depois
   const telaAnterior = useRef(tela)
@@ -546,6 +537,12 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
         <button type="button" className="jogo__pausa" onClick={() => motorRef.current?.pausar()} aria-label="Pausar">
           <span />
           <span />
+        </button>
+      )}
+
+      {tela === 'inicio' && (
+        <button type="button" className="jogo__tela jogo__comecar" onClick={comecar}>
+          <span className="jogo__piscar">{toque ? 'Toque na tela' : 'Aperte qualquer tecla'}</span>
         </button>
       )}
 

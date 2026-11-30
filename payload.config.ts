@@ -16,6 +16,7 @@ import { Fotos } from './src/collections/Fotos'
 import { Imprensa } from './src/collections/Imprensa'
 import { Recordes } from './src/collections/Recordes'
 import { Landing } from './src/globals/Landing'
+import { garantirTabelaRecordes } from './src/lib/jogo/garantirTabela'
 import { SiteSettings } from './src/globals/SiteSettings'
 
 const filename = fileURLToPath(import.meta.url)
@@ -69,4 +70,6 @@ export default buildConfig({
   },
   db,
   sharp,
+  // produção (Postgres) não cria tabela nova sozinha: garante a do placar do jogo
+  onInit: garantirTabelaRecordes,
 })

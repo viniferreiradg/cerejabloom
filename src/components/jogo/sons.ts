@@ -34,14 +34,6 @@ function obterCtx() {
   }
 }
 
-// o navegador deixa tocar som agora (sem esperar um toque do jogador)?
-export async function audioPodeTocar() {
-  const c = obterCtx()
-  if (!c) return false
-  if (c.state !== 'running') await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 300))])
-  return c.state === 'running'
-}
-
 export function tocarSom(nome: SomMenu) {
   const c = obterCtx()
   if (!c) return

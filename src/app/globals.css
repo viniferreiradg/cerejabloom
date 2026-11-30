@@ -1252,6 +1252,17 @@ p {
   }
 }
 
+/* "aperte qualquer tecla": a tela toda é o botão (o som só pode começar depois de um toque) */
+.jogo__comecar {
+  width: 100%;
+  border: 0;
+  cursor: pointer;
+}
+
+.jogo__piscar {
+  animation: jogo-piscar 1.2s steps(1) infinite;
+}
+
 /* tela de entrada: título numa coluna, recordes na outra (empilha no celular) */
 .jogo__tela--abertura {
   flex-direction: row;
@@ -1560,6 +1571,7 @@ p {
   .jogo__conceito,
   .jogo__opcao[aria-current="true"]::before,
   .jogo__recorde,
+  .jogo__piscar,
   .jogo__tela--chegada .jogo__logo--palavras,
   .jogo__tela--chegada .jogo__palavra--esquerda,
   .jogo__tela--chegada .jogo__palavra--direita,
