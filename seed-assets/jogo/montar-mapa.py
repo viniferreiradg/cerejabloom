@@ -137,9 +137,12 @@ def montar(pasta, guitarra, saida):
 
     resultado = {"bpm": bpm, "offset": round(float(fase), 4), "duracao": round(a["dur_total"], 3), "niveis": {}}
 
+    # Difícil: a gravação, só que acorde de 3 notas vira de 2 (as das pontas): no celular,
+    # três dedos juntos não dá
     dificil = []
     for n in notas:
-        dificil += linhas(n, sorted(n["teclas"]))
+        cols = sorted(n["teclas"])
+        dificil += linhas(n, [cols[0], cols[-1]] if len(cols) > 2 else cols)
     # Médio: 4 colunas, notas a pelo menos 3/4 de batida uma da outra, acordes de até 2 notas
     medio = simplificar(4, batida * 0.75, 2, 0)
     # Fácil: 3 colunas, notas a pelo menos 1,5 batida uma da outra, uma nota por vez,

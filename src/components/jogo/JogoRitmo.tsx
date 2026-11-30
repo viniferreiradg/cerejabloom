@@ -9,7 +9,15 @@ import ClipeFundo from './ClipeFundo'
 import { assinarEntrada, modoEntrada, vigiarEntrada, type ModoEntrada } from './entrada'
 import { compartilhar, gerarCard, type DadosCard } from './compartilhar'
 import { musicaMenu, tocarSom, tocarVinheta } from './sons'
-import { MotorJogo, NOMES_CONTROLE, semAcento as px, TECLAS, type Nivel, type Resultado } from './motor'
+import {
+  MotorJogo,
+  NOMES_CONTROLE,
+  semAcento as px,
+  TECLAS,
+  type EstadoTreino,
+  type Nivel,
+  type Resultado,
+} from './motor'
 
 export type MusicaJogo = {
   slug: string
@@ -24,7 +32,20 @@ export type MusicaJogo = {
 // música da lista; sem `musica` ela aparece bloqueada
 export type FaixaJogo = { titulo: string; musica?: MusicaJogo }
 
-type Tela = 'inicio' | 'abertura' | 'musicas' | 'niveis' | 'jogando' | 'fim'
+type Tela =
+  | 'inicio'
+  | 'abertura'
+  | 'musicas'
+  | 'niveis'
+  | 'carregando'
+  | 'convite'
+  | 'treino'
+  | 'treinoFim'
+  | 'jogando'
+  | 'fim'
+
+// telas em que a pista está rodando (música dos menus desligada, controle nas colunas)
+const EM_PARTIDA: Tela[] = ['jogando', 'treino']
 
 const ANO = 2026 // ano de lançamento do jogo
 
@@ -114,6 +135,119 @@ function useControleNosMenus(ativo: boolean) {
 // jeito de jogar agora (teclado, controle ou toque); muda com o último aperto
 function useModoEntrada() {
   return useSyncExternalStore(assinarEntrada, modoEntrada, () => 'teclado' as ModoEntrada)
+}
+
+// ---------- textos do tutorial ----------
+
+function Botoes({ entrada, cols }: { entrada: ModoEntrada; cols: number[] }) {
+  const nomes = entrada === 'controle' ? NOMES_CONTROLE : TECLAS
+  return (
+    <>
+      {cols.map((c) => (
+        <kbd key={c} className="jogo__tecla">
+          {nomes[c]}
+        </kbd>
+      ))}
+    </>
+  )
+}
+
+function TextoTreino({ estado, entrada, nivel }: { estado: EstadoTreino; entrada: ModoEntrada; nivel: Nivel }) {
+  const toque = entrada === 'toque'
+  const nCol = nivel === 'facil' ? 3 : nivel === 'medio' ? 4 : 5
+  const titulo = {
+    encaixe: 'Encaixe a flor',
+    colunas: 'Cada coluna, um botão',
+    longa: 'Flor com rastro',
+    acorde: 'Duas flores juntas',
+  }[estado.etapa]
+  const texto = {
+    encaixe: toque ? (
+      'Quando a flor encaixar na silhueta, toque nela'
+    ) : (
+      <>
+        Quando a flor encaixar na silhueta, aperte <Botoes entrada={entrada} cols={[0]} />
+      </>
+    ),
+    colunas: toque ? (
+      'Toque na silhueta de cada flor que chegar'
+    ) : (
+      <>
+        {px('Aperte o botão da coluna:')} <Botoes entrada={entrada} cols={Array.from({ length: nCol }, (_, c) => c)} />
+      </>
+    ),
+    longa: toque ? (
+      'Toque e deixe o dedo até o rastro acabar'
+    ) : (
+      <>
+        Aperte <Botoes entrada={entrada} cols={[1]} /> {px('e segure até o rastro acabar')}
+      </>
+    ),
+    acorde: toque ? 'Use dois dedos, um em cada flor' : 'Aperte os dois botões ao mesmo tempo',
+  }[estado.etapa]
+  return (
+    <div key={`${estado.indice}-${estado.repetindo}`} className="jogo__treino">
+      <span className="jogo__treino-passo">
+        {estado.indice + 1}/{estado.total}
+      </span>
+      <strong className="jogo__treino-titulo">{estado.repetindo ? 'Quase! De novo' : px(titulo)}</strong>
+      <span className="jogo__treino-texto">{typeof texto === 'string' ? px(texto) : texto}</span>
+    </div>
+  )
+}
+
+// ---------- dialog depois do carregando ----------
+
+function DialogoComoJogar({ subtitulo, ensinar, jogar }: { subtitulo: string; ensinar: () => void; jogar: () => void }) {
+  const [marcado, setMarcado] = useState(0)
+  const atual = useRef({ marcado, acoes: [ensinar, jogar] })
+  useEffect(() => {
+    atual.current = { marcado, acoes: [ensinar, jogar] }
+  })
+  const escolher = (i: number) => {
+    tocarSom('escolher')
+    atual.current.acoes[i]()
+  }
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault()
+        tocarSom('mover')
+        setMarcado((m) => 1 - m)
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        escolher(atual.current.marcado)
+      }
+    }
+    window.addEventListener('keydown', tecla)
+    return () => window.removeEventListener('keydown', tecla)
+  }, [])
+  return (
+    <div className="jogo__dialogo" role="dialog" aria-modal="true" aria-label="Como jogar">
+      <div className="jogo__dialogo-caixa">
+        <span className="jogo__subtitulo">{subtitulo}</span>
+        <h2 className="jogo__titulo">Tudo pronto!</h2>
+        <button
+          type="button"
+          className="jogo__destaque"
+          aria-current={marcado === 0}
+          onMouseEnter={() => setMarcado(0)}
+          onClick={() => escolher(0)}
+        >
+          Me ensina a jogar
+        </button>
+        <button
+          type="button"
+          className="jogo__opcao"
+          aria-current={marcado === 1}
+          onMouseEnter={() => setMarcado(1)}
+          onClick={() => escolher(1)}
+        >
+          {px('Já sei jogar')}
+        </button>
+      </div>
+    </div>
+  )
 }
 
 // ---------- menu de videogame: ↑ ↓ escolhem, Enter confirma, ← → mudam valores ----------
@@ -427,6 +561,7 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
   const nivelGuardado = useGuardado('jogo:nivel') as Nivel | null
   const nivel: Nivel = nivelEscolhido ?? (NIVEIS.some((x) => x.id === nivelGuardado) ? nivelGuardado! : 'medio')
   const ajusteGuardado = useGuardado('jogo:ajuste')
+  const [estadoTreino, setEstadoTreino] = useState<EstadoTreino | null>(null)
   const ajuste = ajusteEscolhido ?? (Number(ajusteGuardado) || 0)
   const recordeGuardado = useGuardado(`jogo:recorde:${musica?.slug}:${nivel}`)
   const recorde = recordeGuardado ? Number(recordeGuardado) : null
@@ -437,10 +572,13 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
     const motor = new MotorJogo(canvasRef.current!)
     motorRef.current = motor
     motor.onPausa = setPausado
+    motor.onTreino = setEstadoTreino
+    motor.onFimTreino = () => setTela('treinoFim')
     return () => motor.destruir()
   }, [])
 
-  // a música só é baixada quando é escolhida
+  // a música só é baixada quando é escolhida (e de novo a cada "Tentar de novo")
+  const [tentativa, setTentativa] = useState(0)
   useEffect(() => {
     if (!musica) return
     let vivo = true
@@ -451,7 +589,7 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
     return () => {
       vivo = false
     }
-  }, [musica])
+  }, [musica, tentativa])
 
   useEffect(() => {
     const motor = motorRef.current
@@ -479,6 +617,32 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
     motorRef.current?.iniciar(n, ajuste)
   }
 
+  const comecarTreino = () => {
+    setEstadoTreino(null)
+    setTela('treino')
+    setPausado(false)
+    motorRef.current?.iniciarTreino(nivel, ajuste)
+  }
+
+  // música -> dificuldade -> carregando (se precisar) -> dialog "me ensina / já sei jogar"
+  const escolherNivel = (n: Nivel) => {
+    motorRef.current?.destravar() // o som da partida é liberado aqui, no toque
+    setNivel(n)
+    setTela(pronto ? 'convite' : 'carregando')
+  }
+
+  // terminou de carregar com a pessoa esperando: abre o dialog
+  useEffect(() => {
+    if (tela !== 'carregando' || !pronto) return
+    const abre = setTimeout(() => setTela('convite'), 400)
+    return () => clearTimeout(abre)
+  })
+
+  const tentarDeNovo = () => {
+    setFalha(null)
+    setTentativa((t) => t + 1)
+  }
+
   const sairPara = (destino: Tela) => {
     motorRef.current?.sair()
     setPausado(false)
@@ -504,15 +668,15 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
     return () => window.removeEventListener('keydown', tecla)
   })
 
-  useControleNosMenus(tela !== 'jogando' || pausado)
+  useControleNosMenus(!EM_PARTIDA.includes(tela) || pausado)
 
   // música dos menus sai durante a partida e volta depois
   const telaAnterior = useRef(tela)
   useEffect(() => {
     const antes = telaAnterior.current
     telaAnterior.current = tela
-    if (tela === 'jogando') musicaMenu(false)
-    else if (antes === 'jogando') musicaMenu(true)
+    if (EM_PARTIDA.includes(tela)) musicaMenu(false)
+    else if (EM_PARTIDA.includes(antes)) musicaMenu(true)
   }, [tela])
 
   const escolherMusica = (m: MusicaJogo) => {
@@ -578,7 +742,24 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
       {musica?.clipe && <ClipeFundo id={musica.clipe} motor={motorRef} />}
       <canvas ref={canvasRef} className="jogo__palco" aria-label="Pista do jogo" />
 
-      {tela === 'jogando' && !pausado && (
+      {tela === 'treino' && !pausado && (
+        <>
+          {estadoTreino && <TextoTreino estado={estadoTreino} entrada={entrada} nivel={nivel} />}
+          <button
+            type="button"
+            className="jogo__pular"
+            onClick={() => {
+              tocarSom('voltar')
+              motorRef.current?.sair()
+              setTela('treinoFim')
+            }}
+          >
+            Pular
+          </button>
+        </>
+      )}
+
+      {EM_PARTIDA.includes(tela) && !pausado && (
         <button type="button" className="jogo__pausa" onClick={() => motorRef.current?.pausar()} aria-label="Pausar">
           <span />
           <span />
@@ -689,8 +870,7 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
               ...NIVEIS.map((n) => ({
                 rotulo: px(n.nome),
                 aoMarcar: () => setNivel(n.id),
-                escolher: () => jogar(n.id),
-                bloqueado: !pronto,
+                escolher: () => escolherNivel(n.id),
               })),
               {
                 rotulo: (
@@ -713,16 +893,8 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
               },
             ]}
           />
-          <p className="jogo__dica jogo__muda" key={`${nivel}-${pronto}`}>
-            {px(
-              falhou
-                ? 'Não deu para carregar a música'
-                : !pronto
-                  ? 'Carregando a música...'
-                  : recorde !== null
-                    ? `Recorde: ${recorde.toLocaleString('pt-BR')}`
-                    : 'Sem recorde ainda',
-            )}
+          <p className="jogo__dica jogo__muda" key={nivel}>
+            {recorde !== null ? `Recorde: ${recorde.toLocaleString('pt-BR')}` : 'Sem recorde ainda'}
           </p>
           {/* só os botões do jeito que a pessoa está jogando; no celular (toque) não precisa */}
           {entrada !== 'toque' && (
@@ -739,6 +911,80 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
           <p className="jogo__dica jogo__dica--fraca">
             {px('Atraso: se você acerta no tempo e o jogo diz cedo, aumente. Fone bluetooth: +150 a +250.')}
           </p>
+        </div>
+      )}
+
+      {tela === 'carregando' && musica && (
+        <div className="jogo__tela">
+          <LogoPequeno />
+          <span className="jogo__subtitulo">
+            {px(`${musica.titulo} · ${NIVEIS.find((x) => x.id === nivel)!.nome}`)}
+          </span>
+          {falhou ? (
+            <>
+              <h2 className="jogo__titulo">{px('Não deu para carregar')}</h2>
+              <p className="jogo__dica">{px('Confira a internet e tente de novo.')}</p>
+              <MenuRetro
+                itens={[
+                  { rotulo: 'Tentar de novo', escolher: tentarDeNovo },
+                  { rotulo: 'Voltar', volta: true, escolher: () => setTela('niveis') },
+                ]}
+              />
+            </>
+          ) : (
+            <>
+              <h2 className="jogo__titulo">
+                {pronto ? 'Pronto!' : 'Carregando'}
+                {!pronto && <span className="jogo__reticencias" aria-hidden="true" />}
+              </h2>
+              <div className="jogo__barra" aria-hidden="true">
+                <span />
+              </div>
+              <MenuRetro itens={[{ rotulo: 'Voltar', volta: true, escolher: () => setTela('niveis') }]} />
+            </>
+          )}
+        </div>
+      )}
+
+      {tela === 'convite' && musica && (
+        <DialogoComoJogar
+          subtitulo={px(`${musica.titulo} · ${NIVEIS.find((x) => x.id === nivel)!.nome}`)}
+          ensinar={comecarTreino}
+          jogar={() => jogar()}
+        />
+      )}
+
+      {tela === 'treinoFim' && (
+        <div className="jogo__tela">
+          <LogoPequeno />
+          <h2 className="jogo__titulo">Pronto!</h2>
+          <p className="jogo__dica">{px('Se errar, a guitarra some. Acerte que ela volta.')}</p>
+          <p className="jogo__dica">{px('Acertos seguidos aumentam o multiplicador de pontos.')}</p>
+          <MenuRetro
+            itens={[
+              { rotulo: 'Bora tocar!', escolher: () => jogar() },
+              { rotulo: 'Ver de novo', escolher: comecarTreino },
+            ]}
+          />
+        </div>
+      )}
+
+      {tela === 'treino' && pausado && (
+        <div className="jogo__tela jogo__tela--sobre">
+          <h2 className="jogo__titulo">Pausa</h2>
+          <MenuRetro
+            itens={[
+              { rotulo: 'Continuar', escolher: () => motorRef.current?.continuar() },
+              {
+                rotulo: 'Pular tutorial',
+                escolher: () => {
+                  motorRef.current?.sair()
+                  setTela('treinoFim')
+                },
+              },
+              { rotulo: 'Sair', volta: true, escolher: () => sairPara('niveis') },
+            ]}
+          />
         </div>
       )}
 
@@ -832,7 +1078,7 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
                   // eslint-disable-next-line @next/next/no-img-element
                   <img className="jogo__previa" src={previa} alt="Card com a sua pontuação" />
                 )}
-                <button type="button" className="jogo__compartilhar" onClick={enviarCard} autoFocus>
+                <button type="button" className="jogo__destaque" onClick={enviarCard} autoFocus>
                   Compartilhar
                 </button>
                 {avisoEnvio && (

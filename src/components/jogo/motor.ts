@@ -27,6 +27,21 @@ type Nota = {
   dur: number
   estado: 'pendente' | 'acertou' | 'errou'
   segurando: boolean
+  completa?: boolean // nota longa segurada até o fim
+}
+
+// ---------- tutorial ----------
+// Etapas do "como jogar", na própria pista, sem a música: só avança quando a pessoa acerta.
+export type EtapaTreino = 'encaixe' | 'colunas' | 'longa' | 'acorde'
+export type EstadoTreino = { etapa: EtapaTreino; indice: number; total: number; repetindo: boolean }
+
+const COLUNAS_DO_NIVEL: Record<Nivel, number> = { facil: 3, medio: 4, dificil: 5 }
+const VISIVEL_TREINO = 2.6 // as flores descem mais devagar no tutorial
+// notinha de cada coluna no tutorial (Lá, Dó, Mi, Sol, Lá, o dedilhado da música, uma oitava acima)
+const NOTAS_TREINO = [57, 60, 64, 67, 69].map((m) => 440 * 2 ** ((m + 12 - 69) / 12))
+
+export function etapasTreino(nivel: Nivel): EtapaTreino[] {
+  return nivel === 'facil' ? ['encaixe', 'colunas', 'longa'] : ['encaixe', 'colunas', 'longa', 'acorde']
 }
 
 type Particula = { x: number; y: number; vx: number; vy: number; vida: number; cor: string; rot: number; r: number }
@@ -107,6 +122,7 @@ export class MotorJogo {
   private particulas: Particula[] = []
   private avisos: Aviso[] = []
   private brilho: number[] = []
+  private encaixe: number[] = [] // 1 = perfeito, 0,6 = bom, 0,35 = quase; vai sumindo
 
   private pontos = 0
   private combo = 0
@@ -121,9 +137,10 @@ export class MotorJogo {
   private fonteTexto = 'sans-serif'
   private corEscura = '#000'
   private escala = 2 // pixels da tela por pixel do jogo
-  private sprites = new Map<string, HTMLCanvasElement>()
 
   onFim: (r: Resultado) => void = () => {}
+  onTreino: (e: EstadoTreino) => void = () => {}
+  onFimTreino: () => void = () => {}
   onPausa: (pausado: boolean) => void = () => {}
 
   constructor(canvas: HTMLCanvasElement) {
@@ -205,20 +222,10 @@ export class MotorJogo {
     this.pararFontes()
     this.nivel = nivel
     this.ajuste = ajusteMs
+    this.treino = null
     const dados = this.mapa.niveis[nivel]
     this.notas = dados.notas.map(([t, col, dur]) => ({ t, col, dur, estado: 'pendente', segurando: false }))
-    this.primeiraPendente = 0
-    this.pressionadas = new Array(this.colunas).fill(false)
-    this.brilho = new Array(this.colunas).fill(0)
-    this.ponteiros.clear()
-    this.particulas = []
-    this.avisos = []
-    this.pontos = this.combo = this.maiorCombo = 0
-    this.perfeitos = this.bons = this.oks = this.erros = 0
-    this.festa = null
-    this.marco = null
-    this.tremor = -1
-    this.lerTema()
+    this.zerarPartida()
 
     this.inicio = this.ctx.currentTime + ANTECEDENCIA
     this.ganhoGuitarra.gain.cancelScheduledValues(0)
@@ -238,6 +245,181 @@ export class MotorJogo {
     this.pausado = false
   }
 
+  // tutorial: mesma pista, notas geradas aqui, metrônomo no lugar da música
+  async iniciarTreino(nivel: Nivel, ajusteMs: number) {
+    if (!this.mapa) return
+    liberarAudio()
+    await this.ctx.resume()
+    this.pararFontes()
+    this.nivel = nivel
+    this.ajuste = ajusteMs
+    this.notas = []
+    this.zerarPartida()
+    const etapas = etapasTreino(nivel)
+    this.treino = { etapas, indice: 0, notas: [], fimEtapa: 0, proximoTique: 0, tempo: -0.5, esperando: false }
+    this.rodando = true
+    this.pausado = false
+    this.carregarEtapa(1.5)
+  }
+
+  private zerarPartida() {
+    this.primeiraPendente = 0
+    this.pressionadas = new Array(this.colunas).fill(false)
+    this.brilho = new Array(this.colunas).fill(0)
+    this.encaixe = new Array(this.colunas).fill(0)
+    this.ponteiros.clear()
+    this.particulas = []
+    this.avisos = []
+    this.pontos = this.combo = this.maiorCombo = 0
+    this.perfeitos = this.bons = this.oks = this.erros = 0
+    this.festa = null
+    this.marco = null
+    this.tremor = -1
+    this.lerTema()
+  }
+
+  private treino: {
+    etapas: EtapaTreino[]
+    indice: number
+    notas: Nota[]
+    fimEtapa: number
+    proximoTique: number
+    tempo: number // relógio do tutorial (segundos); não anda enquanto espera o aperto
+    esperando: boolean // uma flor chegou na silhueta e o tutorial está parado esperando
+  } | null = null
+
+  // coloca na pista as flores da etapa atual, a partir de `ini` (segundos do tutorial)
+  private carregarEtapa(ini: number, repetindo = false) {
+    const tr = this.treino!
+    const etapa = tr.etapas[tr.indice]
+    const batida = 60 / (this.mapa?.bpm ?? 90)
+    const nCol = COLUNAS_DO_NIVEL[this.nivel]
+    // em batidas a partir do início da etapa: [batida, coluna, duração em batidas]
+    const roteiro: [number, number, number][] =
+      etapa === 'encaixe'
+        ? [[0, 0, 0], [3, 0, 0], [6, 0, 0]]
+        : etapa === 'colunas'
+          ? Array.from({ length: nCol }, (_, c) => [c * 2, c, 0] as [number, number, number])
+          : etapa === 'longa'
+            ? [[0, 1, 3], [6, 1, 3]]
+            : nCol >= 5
+              ? [[0, 0, 0], [0, 2, 0], [4, 1, 0], [4, 3, 0], [8, 2, 0], [8, 4, 0]]
+              : [[0, 0, 0], [0, 2, 0], [4, 1, 0], [4, 3, 0]]
+    const t0 = Math.ceil(ini / batida) * batida
+    tr.notas = roteiro.map(([b, col, d]) => ({
+      t: t0 + b * batida,
+      col,
+      dur: d * batida,
+      estado: 'pendente' as const,
+      segurando: false,
+    }))
+    this.notas.push(...tr.notas)
+    tr.fimEtapa = Math.max(...tr.notas.map((n) => n.t + n.dur)) + 0.6
+    this.onTreino({ etapa, indice: tr.indice, total: tr.etapas.length, repetindo })
+  }
+
+  // a etapa terminou (todas as flores passaram): avança se acertou, senão repete
+  private avaliarEtapa(t: number) {
+    const tr = this.treino!
+    const etapa = tr.etapas[tr.indice]
+    const ns = tr.notas
+    const acertos = ns.filter((n) => n.estado === 'acertou').length
+    let passou: boolean
+    if (etapa === 'encaixe') passou = acertos >= 2
+    else if (etapa === 'colunas') passou = acertos >= ns.length - 1
+    else if (etapa === 'longa') passou = ns.some((n) => n.completa)
+    else {
+      const acordes = new Map<number, Nota[]>()
+      for (const n of ns) acordes.set(n.t, [...(acordes.get(n.t) ?? []), n])
+      passou = [...acordes.values()].some((a) => a.every((n) => n.estado === 'acertou'))
+    }
+    if (!passou) return this.carregarEtapa(t + 1.2, true)
+    tr.indice++
+    if (tr.indice >= tr.etapas.length) {
+      this.treino = null
+      this.rodando = false
+      this.onFimTreino()
+      return
+    }
+    this.carregarEtapa(t + 1.6)
+  }
+
+  // tique do metrônomo e um "plim" afinado a cada acerto, no lugar da música
+  private tique(quando: number, forte: boolean) {
+    const c = this.ctx
+    const o = c.createOscillator()
+    o.type = 'square'
+    o.frequency.value = forte ? 1760 : 1320
+    const g = c.createGain()
+    g.gain.setValueAtTime(0.05, quando)
+    g.gain.exponentialRampToValueAtTime(0.001, quando + 0.04)
+    o.connect(g).connect(this.ganhoSom)
+    o.start(quando)
+    o.stop(quando + 0.05)
+  }
+
+  private plim(col: number) {
+    const c = this.ctx
+    const t = c.currentTime
+    const o = c.createOscillator()
+    o.type = 'triangle'
+    o.frequency.value = NOTAS_TREINO[col]
+    const g = c.createGain()
+    g.gain.setValueAtTime(0.25, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.35)
+    o.connect(g).connect(this.ganhoSom)
+    o.start(t)
+    o.stop(t + 0.36)
+  }
+
+  // nota longa no tutorial: um som contínuo e baixinho enquanto a pessoa segura
+  private sustentos = new Map<number, { o: OscillatorNode; g: GainNode }>()
+
+  private sustentar(col: number) {
+    this.calar(col)
+    const c = this.ctx
+    const t = c.currentTime
+    const o = c.createOscillator()
+    o.type = 'triangle'
+    o.frequency.value = NOTAS_TREINO[col]
+    const vibrato = c.createOscillator() // um balanço leve, para não ficar um apito reto
+    vibrato.frequency.value = 5
+    const quanto = c.createGain()
+    quanto.gain.value = 3
+    vibrato.connect(quanto).connect(o.frequency)
+    const g = c.createGain()
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.exponentialRampToValueAtTime(0.07, t + 0.08)
+    o.connect(g).connect(this.ganhoSom)
+    o.start(t)
+    vibrato.start(t)
+    o.onended = () => vibrato.stop()
+    this.sustentos.set(col, { o, g })
+  }
+
+  private calar(col?: number) {
+    for (const [c, { o, g }] of this.sustentos) {
+      if (col !== undefined && c !== col) continue
+      const t = this.ctx.currentTime
+      g.gain.cancelScheduledValues(t)
+      g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), t)
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12)
+      o.stop(t + 0.13)
+      this.sustentos.delete(c)
+    }
+  }
+
+  private visivel() {
+    return this.treino ? VISIVEL_TREINO : VISIVEL[this.nivel]
+  }
+
+  // chamado num toque/clique: garante que o navegador deixe a partida tocar som depois,
+  // mesmo que ela comece sozinha quando a música terminar de carregar
+  destravar() {
+    liberarAudio()
+    this.ctx.resume()
+  }
+
   pausar() {
     if (!this.rodando || this.pausado || this.festa !== null) return
     this.pausado = true
@@ -254,6 +436,8 @@ export class MotorJogo {
   }
 
   sair() {
+    this.calar()
+    this.treino = null
     this.tremor = -1
     this.canvas.style.transform = this.suave.style.transform = this.topo.style.transform = ''
     this.rodando = false
@@ -266,7 +450,8 @@ export class MotorJogo {
 
   // para o clipe do fundo acompanhar: posição da música e se está tocando
   situacao() {
-    return { t: this.agora(), rodando: this.rodando, pausado: this.pausado }
+    // no tutorial não tem música, então o clipe fica parado e escondido
+    return { t: this.agora(), rodando: this.rodando && !this.treino, pausado: this.pausado }
   }
 
   private latencia() {
@@ -276,6 +461,7 @@ export class MotorJogo {
 
   // posição da música que o jogador está ouvindo agora
   private agora() {
+    if (this.treino) return this.treino.tempo
     return this.ctx.currentTime - this.inicio - this.latencia()
   }
 
@@ -329,6 +515,10 @@ export class MotorJogo {
         break
       }
     }
+    if (!alvo && this.treino) {
+      const perto = this.notas.find((n) => n.estado === 'pendente' && n.col === col && Math.abs(n.t - t) < 0.6)
+      if (perto) this.avisar(perto.t > t ? 'Cedo!' : 'Tarde!', this.corCreme, col)
+    }
     if (!alvo) {
       // palhetada no vazio: som de erro e combo quebrado
       this.somErro()
@@ -342,14 +532,17 @@ export class MotorJogo {
     if (dt <= PERFEITO) {
       this.perfeitos++
       base = 100
+      this.encaixe[col] = 1
       this.avisar('Perfeito!', this.corCreme, col)
     } else if (dt <= BOM) {
       this.bons++
       base = 70
+      this.encaixe[col] = 0.6
       this.avisar('Bom', this.cores[col], col)
     } else {
       this.oks++
       base = 40
+      this.encaixe[col] = 0.35
       this.avisar('Quase', this.cores[col], col)
     }
     this.combo++
@@ -360,6 +553,10 @@ export class MotorJogo {
     this.guitarraLigada(true)
     this.brilho[col] = 1
     this.explodir(col)
+    if (this.treino) {
+      this.plim(col)
+      if (alvo.dur > 0) this.sustentar(col)
+    }
   }
 
   private soltar(col: number) {
@@ -370,6 +567,7 @@ export class MotorJogo {
     for (const n of this.notas) {
       if (n.col === col && n.segurando) {
         n.segurando = false
+        this.calar(col)
         if (t < n.t + n.dur - 0.12) this.guitarraLigada(false)
       }
     }
@@ -377,6 +575,13 @@ export class MotorJogo {
 
   private atualizar(dt: number) {
     if (!this.rodando || this.pausado || !this.mapa) return
+    if (this.treino) {
+      // a pista anda até a próxima flor encostar na silhueta e para ali até a pessoa apertar
+      const tr = this.treino
+      const parada = tr.notas.find((n) => n.estado === 'pendente' && n.t <= tr.tempo + dt)
+      tr.tempo = parada ? Math.max(tr.tempo, parada.t) : tr.tempo + dt
+      tr.esperando = !!parada && tr.tempo >= parada.t
+    }
     const t = this.agora()
 
     while (this.primeiraPendente < this.notas.length) {
@@ -395,6 +600,8 @@ export class MotorJogo {
       if (!n.segurando) continue
       if (t >= n.t + n.dur) {
         n.segurando = false
+        n.completa = true
+        this.calar(n.col)
       } else {
         this.pontos += dt * 60 * this.multiplicador()
         this.brilho[n.col] = Math.max(this.brilho[n.col], 0.6)
@@ -402,6 +609,19 @@ export class MotorJogo {
       }
     }
 
+    if (this.treino) {
+      // metrônomo: tica a cada batida que o relógio do tutorial cruza (parado, fica quieto)
+      const batida = 60 / (this.mapa?.bpm ?? 90)
+      const tr = this.treino
+      if (tr.proximoTique < t - batida) tr.proximoTique = Math.ceil(t / batida) * batida
+      if (t >= tr.proximoTique) {
+        this.tique(this.ctx.currentTime, Math.round(tr.proximoTique / batida) % 4 === 0)
+        tr.proximoTique += batida
+      }
+      const pendentes = tr.notas.some((n) => n.estado === 'pendente' || n.segurando)
+      if (!pendentes && t > tr.fimEtapa) this.avaliarEtapa(t)
+      return
+    }
     if (this.festa === null && t > this.duracaoJogo()) this.comemorar(t)
     if (this.festa !== null && t - this.festa > FESTA) this.terminar()
   }
@@ -691,7 +911,7 @@ export class MotorJogo {
   // d = segundos à frente da linha de acerto -> escala de perspectiva e Y na tela
   private projetar(d: number) {
     const { linhaY, fugaY } = this.geometria()
-    const k = 3 / VISIVEL[this.nivel]
+    const k = 3 / this.visivel()
     const s = 1 / (1 + Math.max(d, -0.3) * k)
     return { s, y: linhaY - (linhaY - fugaY) * (1 - s) }
   }
@@ -748,40 +968,6 @@ export class MotorJogo {
     this.raf = requestAnimationFrame(this.quadro)
   }
 
-  // ---------- sprites gerados pixel a pixel (guardados por tamanho/cor) ----------
-
-  private sprite(chave: string, lado: number, pintar: (x: number, y: number) => string | null) {
-    let c = this.sprites.get(chave)
-    if (c) return c
-    c = document.createElement('canvas')
-    c.width = c.height = lado
-    const g = c.getContext('2d')!
-    for (let y = 0; y < lado; y++) {
-      for (let x = 0; x < lado; x++) {
-        const cor = pintar(x, y)
-        if (!cor) continue
-        g.fillStyle = cor
-        g.fillRect(x, y, 1, 1)
-      }
-    }
-    this.sprites.set(chave, c)
-    return c
-  }
-
-  // disco (ou anel, com `espessura`) de raio r
-  private disco(r: number, cor: string, espessura = 0) {
-    return this.sprite(`disco:${r}:${cor}:${espessura}`, r * 2, (x, y) => {
-      const d = Math.hypot(x + 0.5 - r, y + 0.5 - r)
-      if (d > r) return null
-      if (espessura && d <= r - espessura) return null
-      return cor
-    })
-  }
-
-  private carimbar(img: HTMLCanvasElement, x: number, y: number) {
-    this.g.drawImage(img, Math.round(x - img.width / 2), Math.round(y - img.height / 2))
-  }
-
   // transparência em degraus, como nos consoles
   private alfa(a: number) {
     return Math.round(Math.max(0, Math.min(1, a)) * 4) / 4
@@ -796,7 +982,7 @@ export class MotorJogo {
     this.gt.clearRect(0, 0, this.W, this.H)
     if (!this.rodando && !this.pausado) return
     const t = this.agora()
-    const vis = VISIVEL[this.nivel]
+    const vis = this.visivel()
     const { larguraColuna } = this.geometria()
     const meia = (larguraColuna * this.colunas) / 2
     const y0 = Math.round(this.projetar(vis).y)
@@ -835,17 +1021,17 @@ export class MotorJogo {
       }
     }
 
-    // alvos na linha de acerto
+    // alvos na linha de acerto: a silhueta da flor, onde a flor tem que encaixar
     const linha = this.projetar(0)
     const rAlvo = Math.max(4, Math.round(larguraColuna * 0.34))
     for (let c = 0; c < this.colunas; c++) {
       this.brilho[c] = Math.max(0, this.brilho[c] - dt * 4)
+      this.encaixe[c] = Math.max(0, this.encaixe[c] - dt * 2.5)
       const x = this.xColuna(c, 1)
-      const aceso = this.pressionadas[c] ? 0.5 : 0
-      g.globalAlpha = this.alfa(0.25 + aceso + this.brilho[c] * 0.5)
-      this.carimbar(this.disco(rAlvo + (this.brilho[c] > 0.5 ? 1 : 0), this.cores[c]), x, linha.y)
-      g.globalAlpha = 1
-      this.carimbar(this.disco(rAlvo, this.cores[c], 2), x, linha.y)
+      // no tutorial, a silhueta pisca na hora exata de apertar
+      const agoraSim =
+        !!this.treino && this.notas.some((n) => n.col === c && n.estado === 'pendente' && Math.abs(n.t - t) < 0.07)
+      this.silhueta(x, linha.y, larguraColuna * 0.38, c, agoraSim)
       const modo = modoEntrada()
       if (modo !== 'toque') {
         const rotulo = modo === 'controle' ? NOMES_CONTROLE[c] : TECLAS[c].toUpperCase()
@@ -867,13 +1053,22 @@ export class MotorJogo {
       const { s, y } = this.projetar(d)
       const fade = Math.min(1, (vis - d) / 0.35)
       this.gs.globalAlpha = n.estado === 'errou' ? 0.3 * fade : fade
-      this.flor(this.xColuna(n.col, s), y, larguraColuna * 0.36 * s, this.cores[n.col], n.t * 1.7)
+      // cada flor tem seu giro, que vai diminuindo até encaixar reta na silhueta
+      const giro = ((n.t * 1.7) % ((Math.PI * 2) / 5)) * Math.min(1, Math.max(0, d / vis))
+      this.flor(this.xColuna(n.col, s), y, larguraColuna * 0.36 * s, this.cores[n.col], giro)
       this.gs.globalAlpha = 1
     }
 
     this.desenharParticulas(dt)
     this.desenharAvisos(dt, linha.y, rAlvo)
-    this.desenharPlacar(t)
+    if (!this.treino) this.desenharPlacar(t)
+    else if (this.treino.esperando && Math.floor(performance.now() / 220) % 2 === 0) {
+      const palavra = modoEntrada() === 'toque' ? 'TOQUE!' : 'AGORA!'
+      for (const n of this.treino.notas) {
+        if (n.estado !== 'pendente' || n.t > t) continue
+        this.textoPixel(palavra, this.xColuna(n.col, 1), linha.y - rAlvo - 22, 8, this.corCreme, 'center')
+      }
+    }
     this.desenharMarco()
     this.aplicarTremor()
     if (this.festa !== null) this.desenharFesta(t - this.festa)
@@ -930,6 +1125,55 @@ export class MotorJogo {
     g.restore()
   }
 
+  // contorno da flor de cerejeira (5 pétalas com a pontinha recortada), centrado em 0,0
+  private caminhoFlor(r: number) {
+    const g = this.gs
+    g.beginPath()
+    for (let i = 0; i < 5; i++) {
+      const a = (i * Math.PI * 2) / 5
+      const ponto = (px: number, py: number): [number, number] => [
+        px * Math.cos(a) - py * Math.sin(a),
+        px * Math.sin(a) + py * Math.cos(a),
+      ]
+      g.moveTo(0, 0)
+      g.bezierCurveTo(...ponto(-r * 0.62, -r * 0.35), ...ponto(-r * 0.5, -r * 0.98), ...ponto(-r * 0.14, -r))
+      g.lineTo(...ponto(0, -r * 0.84))
+      g.lineTo(...ponto(r * 0.14, -r))
+      g.bezierCurveTo(...ponto(r * 0.5, -r * 0.98), ...ponto(r * 0.62, -r * 0.35), 0, 0)
+    }
+  }
+
+  // alvo: a silhueta vazia da flor. Apertar acende de leve; acertar preenche
+  // (cheia e brilhando no perfeito, pela metade no bom, pouco no quase)
+  private silhueta(x: number, y: number, r: number, col: number, agoraSim = false) {
+    const g = this.gs
+    const cor = this.cores[col]
+    const cheio = Math.max(this.encaixe[col], this.brilho[col] * 0.6, agoraSim ? 0.5 : 0)
+    const aceso = this.pressionadas[col] ? 0.22 : 0
+    g.save()
+    g.translate(x, y)
+    if (this.encaixe[col] > 0.9) g.scale(1.08, 1.08) // perfeito: a flor "encaixa" e cresce um tiquinho
+    // contorno só por fora: a flor cheia menos uma flor um pouco menor
+    g.fillStyle = cor
+    g.globalAlpha = 0.9
+    this.caminhoFlor(r)
+    g.fill()
+    g.globalCompositeOperation = 'destination-out'
+    g.globalAlpha = 1
+    this.caminhoFlor(r * 0.8)
+    g.fill()
+    g.globalCompositeOperation = 'source-over'
+    // miolo: quase vazio; acende ao apertar e enche ao acertar
+    g.globalAlpha = 0.12 + aceso + cheio * 0.75
+    if (this.encaixe[col] > 0.9) {
+      g.shadowColor = cor
+      g.shadowBlur = 16
+    }
+    this.caminhoFlor(r * 0.8)
+    g.fill()
+    g.restore()
+  }
+
   // flor de cerejeira: 5 pétalas com a pontinha recortada
   private flor(x: number, y: number, r: number, cor: string, giro: number) {
     const g = this.gs
@@ -937,16 +1181,8 @@ export class MotorJogo {
     g.translate(x, y)
     g.rotate(giro)
     g.fillStyle = cor
-    for (let i = 0; i < 5; i++) {
-      g.rotate((Math.PI * 2) / 5)
-      g.beginPath()
-      g.moveTo(0, 0)
-      g.bezierCurveTo(-r * 0.62, -r * 0.35, -r * 0.5, -r * 0.98, -r * 0.14, -r)
-      g.lineTo(0, -r * 0.84)
-      g.lineTo(r * 0.14, -r)
-      g.bezierCurveTo(r * 0.5, -r * 0.98, r * 0.62, -r * 0.35, 0, 0)
-      g.fill()
-    }
+    this.caminhoFlor(r)
+    g.fill()
     g.fillStyle = this.corCreme
     g.beginPath()
     g.arc(0, 0, r * 0.2, 0, Math.PI * 2)
