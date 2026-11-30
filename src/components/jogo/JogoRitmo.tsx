@@ -1,0 +1,594 @@
+'use client'
+
+import Image from 'next/image'
+import { useRouter } from 'next/navigation'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { salvarRecorde } from '@/app/(frontend)/jogo/actions'
+import { chavePlacar, TOPO, type Placar } from '@/lib/jogo/placar'
+import ClipeFundo from './ClipeFundo'
+import { tocarSom } from './sons'
+import { MotorJogo, semAcento as px, TECLAS, type Nivel, type Resultado } from './motor'
+
+export type MusicaJogo = {
+  slug: string
+  titulo: string
+  base: string
+  guitarra: string
+  mapa: string
+  clipe?: string // id do vídeo no YouTube, tocado mudo no fundo
+  fim?: number // segundo em que a partida acaba (sem ele, vai até o fim do áudio)
+}
+
+// música da lista; sem `musica` ela aparece bloqueada
+export type FaixaJogo = { titulo: string; musica?: MusicaJogo }
+
+type Tela = 'abertura' | 'musicas' | 'niveis' | 'jogando' | 'fim'
+
+const ANO = 2026 // ano de lançamento do jogo
+
+const NIVEIS: { id: Nivel; nome: string; colunas: number }[] = [
+  { id: 'facil', nome: 'Fácil', colunas: 3 },
+  { id: 'medio', nome: 'Médio', colunas: 4 },
+  { id: 'dificil', nome: 'Difícil', colunas: 5 },
+]
+
+function ler(chave: string) {
+  try {
+    return localStorage.getItem(chave)
+  } catch {
+    return null
+  }
+}
+
+const ouvintes = new Set<() => void>()
+
+function gravar(chave: string, valor: string) {
+  try {
+    localStorage.setItem(chave, valor)
+  } catch {
+    /* sem armazenamento: segue sem lembrar */
+  }
+  ouvintes.forEach((f) => f())
+}
+
+function assinar(f: () => void) {
+  ouvintes.add(f)
+  return () => ouvintes.delete(f)
+}
+
+// valor guardado no navegador (no servidor é sempre null)
+function useGuardado(chave: string) {
+  return useSyncExternalStore(assinar, () => ler(chave), () => null)
+}
+
+function useToque() {
+  return useSyncExternalStore(
+    () => () => {},
+    () => matchMedia('(pointer: coarse)').matches,
+    () => false,
+  )
+}
+
+// ---------- menu de videogame: ↑ ↓ escolhem, Enter confirma, ← → mudam valores ----------
+
+type ItemMenu = {
+  rotulo: React.ReactNode
+  escolher?: () => void
+  lado?: (direcao: -1 | 1) => void
+  bloqueado?: boolean
+  aoMarcar?: () => void
+  volta?: boolean // som de voltar em vez do de confirmar
+}
+
+function confirmar(item: ItemMenu, el: HTMLElement | null) {
+  if (item.bloqueado) {
+    tocarSom('negado')
+    negar(el)
+    return
+  }
+  tocarSom(item.volta ? 'voltar' : 'escolher')
+  item.escolher?.()
+}
+
+// opção bloqueada: treme e não faz nada
+function negar(el: HTMLElement | null) {
+  el?.animate(
+    [{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }],
+    { duration: 240, easing: 'steps(4)' },
+  )
+}
+
+function MenuRetro({ itens, inicial = 0 }: { itens: ItemMenu[]; inicial?: number }) {
+  const [marcado, setMarcado] = useState(inicial)
+  const atual = useRef({ itens, marcado })
+  const botoes = useRef<(HTMLButtonElement | null)[]>([])
+
+  useEffect(() => {
+    atual.current = { itens, marcado }
+  })
+
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+      const { itens: lista, marcado: m } = atual.current
+      const item = lista[m]
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const n = (m + (e.key === 'ArrowDown' ? 1 : lista.length - 1)) % lista.length
+        tocarSom('mover')
+        setMarcado(n)
+        lista[n].aoMarcar?.()
+      } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && item?.lado) {
+        e.preventDefault()
+        tocarSom('mover')
+        item.lado(e.key === 'ArrowLeft' ? -1 : 1)
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        if (item) confirmar(item, botoes.current[m])
+      }
+    }
+    window.addEventListener('keydown', tecla)
+    return () => window.removeEventListener('keydown', tecla)
+  }, [])
+
+  return (
+    <ul className="jogo__menu">
+      {itens.map((item, i) => (
+        <li key={i} style={{ '--i': i } as React.CSSProperties}>
+          <button
+            ref={(el) => {
+              botoes.current[i] = el
+            }}
+            type="button"
+            className="jogo__opcao"
+            aria-current={i === marcado}
+            aria-disabled={item.bloqueado || undefined}
+            onMouseEnter={() => {
+              if (i !== marcado) tocarSom('mover')
+              setMarcado(i)
+              item.aoMarcar?.()
+            }}
+            onFocus={() => setMarcado(i)}
+            onClick={(e) => confirmar(item, e.currentTarget)}
+          >
+            {item.rotulo}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function LogoPequeno() {
+  return (
+    <div className="jogo__logo jogo__logo--sm">
+      <Image src="/jogo/titulo/logo.png" alt="Cereja Tour" width={160} height={89} unoptimized />
+    </div>
+  )
+}
+
+// número que sobe até o valor, como placar de fliperama
+function useContagem(alvo: number, duracao = 1200) {
+  const [valor, setValor] = useState(0)
+  useEffect(() => {
+    let raf = 0
+    const ini = performance.now()
+    const passo = (agora: number) => {
+      const p = Math.min(1, (agora - ini) / duracao)
+      setValor(Math.round(alvo * p))
+      if (p < 1) raf = requestAnimationFrame(passo)
+    }
+    raf = requestAnimationFrame(passo)
+    return () => cancelAnimationFrame(raf)
+  }, [alvo, duracao])
+  return valor
+}
+
+// ---------- placar da tela de entrada: música e dificuldade escolhíveis ----------
+
+function PainelRecordes({ faixas, placar }: { faixas: FaixaJogo[]; placar: Placar }) {
+  const musicas = faixas.flatMap((f) => (f.musica ? [f.musica] : []))
+  const [m, setM] = useState(0)
+  const [n, setN] = useState(1)
+  const musica = musicas[m]
+  const nivel = NIVEIS[n]
+  const lista = musica ? (placar[chavePlacar(musica.slug, nivel.id)] ?? []) : []
+
+  const trocarNivel = (d: number) => {
+    tocarSom('mover')
+    setN((x) => (x + d + NIVEIS.length) % NIVEIS.length)
+  }
+  const trocarMusica = (d: number) => {
+    tocarSom('mover')
+    setM((x) => (x + d + musicas.length) % musicas.length)
+  }
+
+  // ← → trocam a dificuldade
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        tocarSom('mover')
+        setN((x) => (x + (e.key === 'ArrowLeft' ? -1 : 1) + NIVEIS.length) % NIVEIS.length)
+      }
+    }
+    window.addEventListener('keydown', tecla)
+    return () => window.removeEventListener('keydown', tecla)
+  }, [])
+
+  if (!musica) return null
+  return (
+    <section className="jogo__recordes" aria-label="Recordes">
+      <h2 className="jogo__recordes-titulo">Recordes</h2>
+      <div className="jogo__seletor">
+        {musicas.length > 1 && (
+          <button type="button" onClick={() => trocarMusica(-1)} aria-label="Música anterior">
+            ‹
+          </button>
+        )}
+        <span key={musica.slug} className="jogo__muda">
+          {px(musica.titulo)}
+        </span>
+        {musicas.length > 1 && (
+          <button type="button" onClick={() => trocarMusica(1)} aria-label="Próxima música">
+            ›
+          </button>
+        )}
+      </div>
+      <div className="jogo__abas" role="group" aria-label="Dificuldade">
+        {NIVEIS.map((x, i) => (
+          <button key={x.id} type="button" aria-pressed={i === n} onClick={() => trocarNivel(i - n)}>
+            {px(x.nome)}
+          </button>
+        ))}
+      </div>
+      <ol key={`${musica.slug}:${nivel.id}`} className="jogo__lista">
+        {/* sempre 10 linhas, como nos fliperamas; as vagas aparecem tracejadas */}
+        {Array.from({ length: TOPO }, (_, i) => lista[i]).map((r, i) => (
+          <li key={i} className={r ? undefined : 'jogo__vaga'} style={{ '--i': i } as React.CSSProperties}>
+            <span>{String(i + 1).padStart(2, '0')}</span>
+            <span>{r ? r.nome : '----------'}</span>
+            <span>{r ? r.pontos.toLocaleString('pt-BR') : '0'}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+// ---------- nome do jogador no fim da partida ----------
+
+function GravarNome({
+  musica,
+  nivel,
+  resultado,
+  aoSalvar,
+}: {
+  musica: string
+  nivel: Nivel
+  resultado: Resultado
+  aoSalvar: (lista: Placar[string]) => void
+}) {
+  const [nome, setNome] = useState('')
+  const [estado, setEstado] = useState<'digitando' | 'salvando' | 'salvo'>('digitando')
+  const [aviso, setAviso] = useState('')
+  const [posicao, setPosicao] = useState(0)
+
+  const enviar = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (estado !== 'digitando') return
+    if (!nome.trim()) {
+      tocarSom('negado')
+      setAviso('Escreva um nome')
+      return
+    }
+    setEstado('salvando')
+    const r = await salvarRecorde({
+      nome,
+      pontos: resultado.pontos,
+      musica,
+      nivel,
+      conceito: resultado.conceito,
+      precisao: resultado.precisao * 100,
+    })
+    if (!r.ok) {
+      tocarSom('negado')
+      setAviso(r.erro)
+      setEstado('digitando')
+      return
+    }
+    tocarSom('escolher')
+    setPosicao(r.posicao)
+    setEstado('salvo')
+    aoSalvar(r.lista)
+  }
+
+  if (estado === 'salvo') {
+    return <p className="jogo__salvo jogo__muda">{px(`Você ficou em ${posicao}º lugar!`)}</p>
+  }
+  return (
+    <form className="jogo__nome" onSubmit={enviar}>
+      <label htmlFor="jogo-nome">Seu nome</label>
+      <div className="jogo__nome-linha">
+        <input
+          id="jogo-nome"
+          value={nome}
+          maxLength={10}
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus
+          disabled={estado === 'salvando'}
+          onChange={(e) => {
+            setAviso('')
+            setNome(
+              px(e.target.value)
+                .toUpperCase()
+                .replace(/[^A-Z0-9 ]/g, ''),
+            )
+          }}
+        />
+        <button type="submit" disabled={estado === 'salvando'}>
+          {estado === 'salvando' ? '...' : 'Salvar'}
+        </button>
+      </div>
+      {aviso && <p className="jogo__dica jogo__muda">{px(aviso)}</p>}
+    </form>
+  )
+}
+
+export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo[]; placarInicial: Placar }) {
+  const router = useRouter()
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const motorRef = useRef<MotorJogo | null>(null)
+  const [musica, setMusica] = useState<MusicaJogo | null>(null)
+  const [carregada, setCarregada] = useState<string | null>(null)
+  const [falha, setFalha] = useState<string | null>(null)
+  const [tela, setTela] = useState<Tela>('abertura')
+  const [pausado, setPausado] = useState(false)
+  const [nivelEscolhido, setNivel] = useState<Nivel | null>(null)
+  const [ajusteEscolhido, setAjuste] = useState<number | null>(null)
+  const [resultado, setResultado] = useState<Resultado | null>(null)
+  const [novoRecorde, setNovoRecorde] = useState(false)
+  const [placar, setPlacar] = useState(placarInicial)
+  const toque = useToque()
+  const pontosNaTela = useContagem(resultado?.pontos ?? 0)
+
+  const nivelGuardado = useGuardado('jogo:nivel') as Nivel | null
+  const nivel: Nivel =
+    nivelEscolhido ?? (NIVEIS.some((x) => x.id === nivelGuardado) ? nivelGuardado! : 'medio')
+  const ajusteGuardado = useGuardado('jogo:ajuste')
+  const ajuste = ajusteEscolhido ?? (Number(ajusteGuardado) || 0)
+  const recordeGuardado = useGuardado(`jogo:recorde:${musica?.slug}:${nivel}`)
+  const recorde = recordeGuardado ? Number(recordeGuardado) : null
+  const pronto = !!musica && carregada === musica.slug
+  const falhou = !!musica && falha === musica.slug
+
+  useEffect(() => {
+    const motor = new MotorJogo(canvasRef.current!)
+    motorRef.current = motor
+    motor.onPausa = setPausado
+    return () => motor.destruir()
+  }, [])
+
+  // a música só é baixada quando é escolhida
+  useEffect(() => {
+    if (!musica) return
+    let vivo = true
+    motorRef.current!.carregar(musica.base, musica.guitarra, musica.mapa, musica.fim).then(
+      () => vivo && setCarregada(musica.slug),
+      () => vivo && setFalha(musica.slug),
+    )
+    return () => {
+      vivo = false
+    }
+  }, [musica])
+
+  useEffect(() => {
+    const motor = motorRef.current
+    if (!motor || !musica) return
+    motor.onFim = (r) => {
+      const chave = `jogo:recorde:${musica.slug}:${nivel}`
+      const antigo = Number(ler(chave)) || 0
+      setNovoRecorde(r.pontos > antigo)
+      if (r.pontos > antigo) gravar(chave, String(r.pontos))
+      setResultado(r)
+      setTela('fim')
+    }
+  }, [musica, nivel])
+
+  const jogar = (n: Nivel = nivel) => {
+    if (!pronto) return
+    setNivel(n)
+    gravar('jogo:nivel', n)
+    gravar('jogo:ajuste', String(ajuste))
+    setTela('jogando')
+    setPausado(false)
+    motorRef.current?.iniciar(n, ajuste)
+  }
+
+  const sairPara = (destino: Tela) => {
+    motorRef.current?.sair()
+    setPausado(false)
+    setTela(destino)
+  }
+
+  const escolherMusica = (m: MusicaJogo) => {
+    setMusica(m)
+    setTela('niveis')
+  }
+
+  const mudarAjuste = (d: -1 | 1) => setAjuste(Math.max(-250, Math.min(250, ajuste + d * 10)))
+
+  const colunas = NIVEIS.find((x) => x.id === nivel)!.colunas
+  const inicialNivel = NIVEIS.findIndex((x) => x.id === nivel)
+
+  return (
+    <div className="jogo">
+      {musica?.clipe && <ClipeFundo id={musica.clipe} motor={motorRef} />}
+      <canvas ref={canvasRef} className="jogo__palco" aria-label="Pista do jogo" />
+
+      {tela === 'jogando' && !pausado && (
+        <button type="button" className="jogo__pausa" onClick={() => motorRef.current?.pausar()} aria-label="Pausar">
+          <span />
+          <span />
+        </button>
+      )}
+
+      {tela === 'abertura' && (
+        <div className="jogo__tela jogo__tela--abertura">
+          <div className="jogo__coluna">
+            <h1 className="jogo__logo">
+              <Image src="/jogo/titulo/logo.png" alt="Cereja Tour" width={160} height={89} unoptimized priority />
+            </h1>
+            <MenuRetro itens={[{ rotulo: 'New game', escolher: () => setTela('musicas') }]} />
+            <p className="jogo__creditos">
+              © {ANO} by <span>Cereja Bloom</span>
+            </p>
+          </div>
+          <PainelRecordes faixas={faixas} placar={placar} />
+        </div>
+      )}
+
+      {tela === 'musicas' && (
+        <div className="jogo__tela">
+          <LogoPequeno />
+          <h2 className="jogo__titulo">{px('Escolha a música')}</h2>
+          <MenuRetro
+            itens={[
+              ...faixas.map((f) => ({
+                rotulo: f.musica ? (
+                  px(f.titulo)
+                ) : (
+                  <>
+                    {px(f.titulo)} <small>bloqueada</small>
+                  </>
+                ),
+                bloqueado: !f.musica,
+                escolher: () => f.musica && escolherMusica(f.musica),
+              })),
+              { rotulo: 'Voltar', volta: true, escolher: () => setTela('abertura') },
+            ]}
+          />
+          <button type="button" className="jogo__voltar" onClick={() => {
+              tocarSom('voltar')
+              router.push('/')
+            }}>
+            Sair para o site
+          </button>
+        </div>
+      )}
+
+      {tela === 'niveis' && musica && (
+        <div className="jogo__tela">
+          <LogoPequeno />
+          <span className="jogo__subtitulo">{px(musica.titulo)}</span>
+          <h2 className="jogo__titulo">Dificuldade</h2>
+          <MenuRetro
+            inicial={inicialNivel}
+            itens={[
+              ...NIVEIS.map((n) => ({
+                rotulo: px(n.nome),
+                aoMarcar: () => setNivel(n.id),
+                escolher: () => jogar(n.id),
+                bloqueado: !pronto,
+              })),
+              {
+                rotulo: (
+                  <>
+                    Atraso ‹{' '}
+                    <span key={ajuste} className="jogo__muda">
+                      {ajuste > 0 ? `+${ajuste}` : ajuste}
+                    </span>{' '}
+                    ms ›
+                  </>
+                ),
+                lado: mudarAjuste,
+                escolher: () => mudarAjuste(1),
+              },
+              { rotulo: 'Voltar', volta: true, escolher: () => setTela('musicas') },
+            ]}
+          />
+          <p className="jogo__dica jogo__muda" key={`${nivel}-${pronto}`}>
+            {px(
+              falhou
+                ? 'Não deu para carregar a música'
+                : !pronto
+                  ? 'Carregando a música...'
+                  : recorde !== null
+                    ? `Recorde: ${recorde.toLocaleString('pt-BR')}`
+                    : 'Sem recorde ainda',
+            )}
+          </p>
+          <p className="jogo__dica">
+            {toque ? 'Toque nas colunas embaixo da tela' : `Teclas ${TECLAS.map((t) => t.toUpperCase()).join(' ')}`}
+            {colunas < 5 && px(` · só as ${colunas} primeiras`)}
+          </p>
+          <p className="jogo__dica jogo__dica--fraca">
+            {px('Atraso: se você acerta no tempo e o jogo diz cedo, aumente. Fone bluetooth: +150 a +250.')}
+          </p>
+        </div>
+      )}
+
+      {tela === 'jogando' && pausado && (
+        <div className="jogo__tela jogo__tela--sobre">
+          <h2 className="jogo__titulo">Pausa</h2>
+          <MenuRetro
+            itens={[
+              { rotulo: 'Continuar', escolher: () => motorRef.current?.continuar() },
+              { rotulo: px('Recomeçar'), escolher: () => jogar() },
+              { rotulo: 'Sair', volta: true, escolher: () => sairPara('niveis') },
+            ]}
+          />
+        </div>
+      )}
+
+      {tela === 'fim' && resultado && musica && (
+        <div className="jogo__tela">
+          <LogoPequeno />
+          <span className="jogo__subtitulo">
+            {px(`${musica.titulo} · ${NIVEIS.find((x) => x.id === nivel)!.nome}`)}
+          </span>
+          <div className="jogo__conceito">{resultado.conceito}</div>
+          <p className="jogo__pontos">
+            {pontosNaTela.toLocaleString('pt-BR')}
+            {novoRecorde && <span className="jogo__recorde">Novo recorde!</span>}
+          </p>
+          {resultado.pontos > 0 && (
+            <GravarNome
+              key={`${musica.slug}:${nivel}:${resultado.pontos}`}
+              musica={musica.slug}
+              nivel={nivel}
+              resultado={resultado}
+              aoSalvar={(lista) => setPlacar((p) => ({ ...p, [chavePlacar(musica.slug, nivel)]: lista }))}
+            />
+          )}
+          <dl className="jogo__numeros">
+            <div>
+              <dt>{px('Precisão')}</dt>
+              <dd>{Math.round(resultado.precisao * 100)}%</dd>
+            </div>
+            <div>
+              <dt>{px('Sequência')}</dt>
+              <dd>{resultado.maiorCombo}</dd>
+            </div>
+            <div>
+              <dt>Perfeitos</dt>
+              <dd>{resultado.perfeitos}</dd>
+            </div>
+            <div>
+              <dt>Erros</dt>
+              <dd>{resultado.erros}</dd>
+            </div>
+          </dl>
+          <MenuRetro
+            itens={[
+              { rotulo: 'Jogar de novo', escolher: () => jogar() },
+              { rotulo: 'Dificuldade', volta: true, escolher: () => sairPara('niveis') },
+              { rotulo: px('Músicas'), volta: true, escolher: () => sairPara('musicas') },
+            ]}
+          />
+        </div>
+      )}
+    </div>
+  )
+}

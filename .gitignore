@@ -42,3 +42,10 @@ public/media
 *.tsbuildinfo
 next-env.d.ts
 payload-types.ts
+
+# jogo: stems originais e separações (pesados; o jogo usa os de public/jogo)
+/seed-assets/jogo/**/*.mp3
+/seed-assets/jogo/**/*.wav
+
+# skill de pixel art (claude-pxl), instalada por clone
+/.claude/skills/pxl-pixel-art/

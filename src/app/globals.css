@@ -852,6 +852,658 @@ p {
 }
 
 /* ============================================
+   Jogo (/jogo)
+   ============================================ */
+.jogo {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 100%, rgba(200, 16, 46, 0.28), transparent 70%),
+    var(--bg);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* clipe mudo no fundo, cobrindo a tela inteira como um background-size: cover */
+.jogo__clipe {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1s ease;
+}
+
+.jogo__clipe[data-ativo='true'] {
+  opacity: 0.1;
+}
+
+.jogo__clipe iframe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100vw, 177.78vh);
+  height: max(56.25vw, 100vh);
+  border: 0;
+  /* ampliado para empurrar para fora da tela o título e os botões que o YouTube põe nas bordas */
+  transform: translate(-50%, -50%) scale(1.3);
+}
+
+/* a pista é desenhada em baixa resolução e ampliada sem suavizar */
+.jogo__palco {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  image-rendering: pixelated;
+}
+
+/* telas do jogo no estilo NES / Master System: fundo preto, fonte pixel, menu com seta */
+.jogo__tela {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: clamp(0.6rem, 3vh, 2rem);
+  padding: var(--gutter);
+  overflow-y: auto;
+  background: var(--color-black);
+  font-family: var(--font-pixel), monospace;
+  font-size: clamp(0.7rem, 2.2vw, 0.95rem);
+  line-height: 1.6;
+  text-align: center;
+  text-transform: uppercase;
+  color: var(--color-cream);
+  animation: jogo-cortina 0.32s steps(4) both;
+}
+
+/* pausa: a pista continua aparecendo por trás */
+.jogo__tela--sobre {
+  background: rgba(28, 27, 26, 0.85);
+}
+
+.jogo__logo {
+  margin: 0;
+  line-height: 0;
+}
+
+.jogo__logo img {
+  width: min(640px, 88vw);
+  height: auto;
+  image-rendering: pixelated;
+  animation: jogo-descer 0.7s steps(7) both;
+}
+
+/* nas outras telas a marca fica pequena, em cima */
+.jogo__logo--sm img {
+  width: auto;
+  height: min(130px, 15vh);
+  animation: none;
+}
+
+.jogo__titulo {
+  margin: 0;
+  font-family: inherit;
+  font-size: clamp(1.1rem, 4vw, 1.75rem);
+  line-height: 1.3;
+  color: var(--color-mustard);
+}
+
+.jogo__subtitulo {
+  margin-bottom: -0.5rem;
+  color: var(--color-rose);
+}
+
+.jogo__menu {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jogo__menu li {
+  animation: jogo-entrar 0.24s steps(3) both;
+  animation-delay: calc(0.2s + var(--i, 0) * 70ms);
+}
+
+.jogo__opcao {
+  position: relative;
+  padding: 0.45rem 0.75rem 0.45rem 2rem;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s steps(2), color 0.12s steps(2);
+}
+
+/* a opção marcada anda um pouquinho para a direita e acende */
+.jogo__opcao[aria-current="true"] {
+  transform: translateX(0.5rem);
+  color: var(--color-mustard);
+}
+
+.jogo__opcao[aria-current="true"][aria-disabled="true"] {
+  color: var(--fg-muted);
+}
+
+.jogo__opcao small {
+  margin-left: 0.5rem;
+  font-size: 0.65em;
+}
+
+.jogo__opcao[aria-disabled="true"] {
+  color: var(--fg-muted);
+  cursor: not-allowed;
+}
+
+/* seta piscando na opção marcada */
+.jogo__opcao[aria-current="true"]::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0.5rem;
+  border: 0.4em solid transparent;
+  border-left: 0.55em solid var(--color-mustard);
+  transform: translateY(-50%);
+  animation: jogo-piscar 1s steps(1) infinite;
+}
+
+.jogo__opcao:focus-visible {
+  outline: 2px dashed var(--color-mustard);
+  outline-offset: 2px;
+}
+
+.jogo__creditos {
+  margin: 0;
+  font-size: 0.85em;
+  letter-spacing: 0.05em;
+}
+
+.jogo__creditos span {
+  color: var(--color-mustard);
+}
+
+.jogo__dica {
+  max-width: 34rem;
+  margin: 0;
+  font-size: 0.75em;
+}
+
+.jogo__dica--fraca {
+  color: var(--fg-muted);
+}
+
+.jogo__voltar {
+  position: absolute;
+  top: 1.1rem;
+  left: var(--gutter);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.7em;
+  color: var(--fg-muted);
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.jogo__voltar:hover {
+  color: var(--color-cream);
+}
+
+.jogo__conceito {
+  font-size: clamp(4rem, 18vw, 7rem);
+  line-height: 1;
+  color: var(--color-red-bright);
+  text-shadow: 0.06em 0.06em 0 var(--color-red-dark);
+  animation: jogo-carimbo 0.4s steps(4) 0.25s both;
+}
+
+.jogo__pontos {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: clamp(1.1rem, 4vw, 1.6rem);
+}
+
+.jogo__recorde {
+  font-size: 0.5em;
+  color: var(--color-mustard);
+  animation: jogo-piscar 0.8s steps(1) infinite;
+}
+
+.jogo__numeros {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem 2rem;
+  margin: 0;
+}
+
+.jogo__numeros dt {
+  font-size: 0.7em;
+  color: var(--fg-muted);
+}
+
+.jogo__numeros dd {
+  margin: 0.4rem 0 0;
+}
+
+@media (min-width: 640px) {
+  .jogo__numeros {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* tela de entrada: título numa coluna, recordes na outra (empilha no celular) */
+.jogo__tela--abertura {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: clamp(2rem, 6vw, 5rem);
+}
+
+.jogo__coluna {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(1rem, 3.5vh, 2rem);
+}
+
+.jogo__tela--abertura .jogo__logo img {
+  width: min(520px, 88vw);
+}
+
+@media (min-width: 900px) {
+  .jogo__tela--abertura .jogo__logo img {
+    width: min(520px, 44vw);
+  }
+}
+
+.jogo__recordes {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  width: min(100%, 22rem);
+  padding: 1.25rem 1rem;
+  box-shadow:
+    0 -3px 0 0 var(--color-red-dark),
+    0 3px 0 0 var(--color-red-dark),
+    -3px 0 0 0 var(--color-red-dark),
+    3px 0 0 0 var(--color-red-dark);
+  animation: jogo-cortina 0.4s steps(5) 0.5s both;
+}
+
+.jogo__recordes-titulo {
+  margin: 0;
+  font-family: inherit;
+  font-size: 1.1em;
+  color: var(--color-mustard);
+}
+
+.jogo__seletor {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--color-rose);
+  font-size: 0.85em;
+}
+
+.jogo__seletor button,
+.jogo__abas button {
+  padding: 0.25rem 0.4rem;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.jogo__abas {
+  display: flex;
+  gap: 0.25rem;
+  font-size: 0.7em;
+}
+
+.jogo__abas button {
+  color: var(--fg-muted);
+}
+
+.jogo__abas button[aria-pressed="true"] {
+  color: var(--color-black);
+  background: var(--color-mustard);
+}
+
+.jogo__lista {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75em;
+}
+
+.jogo__lista li {
+  display: grid;
+  grid-template-columns: 2.2em 1fr auto;
+  gap: 0.75em;
+  animation: jogo-entrar 0.2s steps(3) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+}
+
+/* os três primeiros em destaque */
+.jogo__lista li:nth-child(1) {
+  color: var(--color-mustard);
+}
+
+.jogo__lista li:nth-child(2) {
+  color: var(--color-peach);
+}
+
+.jogo__lista li:nth-child(3) {
+  color: var(--color-rose);
+}
+
+.jogo__lista li.jogo__vaga {
+  color: var(--fg-muted);
+}
+
+.jogo__lista span:last-child {
+  text-align: right;
+}
+
+
+/* nome do jogador no fim da partida */
+.jogo__nome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.jogo__nome label {
+  font-size: 0.75em;
+  color: var(--color-mustard);
+}
+
+.jogo__nome-linha {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.jogo__nome input {
+  width: 12ch;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  background: var(--color-charcoal);
+  box-shadow: inset 0 -3px 0 0 var(--color-cream);
+  font: inherit;
+  color: var(--color-cream);
+  text-transform: uppercase;
+  caret-color: var(--color-mustard);
+}
+
+.jogo__nome input:focus {
+  outline: 2px dashed var(--color-mustard);
+  outline-offset: 3px;
+}
+
+.jogo__nome button {
+  padding: 0.5rem 0.8rem;
+  border: 0;
+  background: var(--color-red);
+  box-shadow: inset -3px -3px 0 0 var(--color-red-dark);
+  font: inherit;
+  color: var(--color-cream);
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.jogo__nome button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.jogo__salvo {
+  margin: 0;
+  color: var(--color-mustard);
+}
+
+/* valor que acabou de mudar: pisca maior e volta */
+.jogo__muda {
+  display: inline-block;
+  animation: jogo-pulo 0.3s steps(3) both;
+}
+
+@keyframes jogo-cortina {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+  /* termina com folga para não cortar bordas feitas com sombra */
+  to {
+    clip-path: inset(-1rem);
+  }
+}
+
+@keyframes jogo-descer {
+  from {
+    opacity: 0;
+    transform: translateY(-40vh);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes jogo-entrar {
+  from {
+    opacity: 0;
+    transform: translateX(-1.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes jogo-carimbo {
+  from {
+    opacity: 0;
+    transform: scale(2.5);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes jogo-pulo {
+  from {
+    color: var(--color-mustard);
+    transform: scale(1.35);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes jogo-piscar {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jogo__tela,
+  .jogo__logo img,
+  .jogo__menu li,
+  .jogo__lista li,
+  .jogo__recordes,
+  .jogo__muda,
+  .jogo__conceito,
+  .jogo__opcao[aria-current="true"]::before,
+  .jogo__recorde {
+    animation: none;
+  }
+}
+
+/* botão de pausa quadradinho, com borda de pixel */
+.jogo__pausa {
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 0;
+  background: var(--color-black);
+  box-shadow:
+    0 -3px 0 0 var(--color-cream),
+    0 3px 0 0 var(--color-cream),
+    -3px 0 0 0 var(--color-cream),
+    3px 0 0 0 var(--color-cream);
+  cursor: pointer;
+}
+
+.jogo__pausa span {
+  width: 4px;
+  height: 12px;
+  background: var(--color-cream);
+}
+
+/* Gravador de mapa (/jogo/gravar, só local) */
+.gravador {
+  max-width: var(--container);
+  margin: 0 auto;
+  padding: 1.5rem var(--gutter) 3rem;
+}
+
+.gravador__topo {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.gravador__titulo {
+  font-size: clamp(1.8rem, 5vw, 2.6rem);
+  margin: 0;
+}
+
+.gravador__tempo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gravador__tempo small {
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  color: var(--fg-muted);
+}
+
+.gravador__linha {
+  display: block;
+  width: 100%;
+  height: 300px;
+  border-radius: var(--radius);
+  background: var(--bg-alt);
+  cursor: grab;
+  touch-action: none;
+}
+
+.gravador__linha:active {
+  cursor: grabbing;
+}
+
+.gravador__geral {
+  display: block;
+  width: 100%;
+  height: 40px;
+  margin-top: 0.5rem;
+  border-radius: 6px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.gravador__controles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.gravador__controles .btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.gravador__gravar {
+  border-color: var(--color-red-bright);
+}
+
+.gravador__gravar:hover {
+  background: var(--color-red);
+}
+
+.gravador__opcao {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
+.gravador__opcao select {
+  background: var(--bg-alt);
+  color: var(--fg);
+  border: 1px solid rgba(249, 248, 237, 0.2);
+  border-radius: 6px;
+  padding: 0.25rem 0.4rem;
+}
+
+.gravador__aviso {
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  color: var(--color-mustard);
+}
+
+.gravador__ajuda {
+  max-width: 760px;
+  font-size: 0.9rem;
+}
+
+.gravador kbd {
+  font-family: var(--font-body);
+  font-size: 0.75em;
+  padding: 0.1em 0.45em;
+  border-radius: 4px;
+  border: 1px solid rgba(249, 248, 237, 0.25);
+  opacity: 0.85;
+}
+
+/* ============================================
    Utility
    ============================================ */
 .visually-hidden {

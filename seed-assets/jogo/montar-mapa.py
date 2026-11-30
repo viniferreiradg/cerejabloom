@@ -1,0 +1,160 @@
+"""
+Transforma a gravação feita em /jogo/gravar no mapa do jogo.
+
+Uso:
+  python montar-mapa.py <pasta-da-musica> <guitarra.m4a> <saida.json>
+  ex.: python montar-mapa.py seed-assets/jogo/mar-de-marmara public/jogo/mar-de-marmara/guitarra.m4a public/jogo/mar-de-marmara/mapa.json
+
+O que a gravação define (gosto humano): QUANDO tem nota, em QUAL tecla
+(A S D F G = colunas 1 a 5), acordes e notas longas (tecla segurada).
+O que o script define: a correção do atraso do teclado/som, o encaixe na
+grade e no ataque da guitarra, e as versões Médio e Fácil.
+"""
+import importlib.util
+import json
+import os
+import sys
+
+import numpy as np
+
+_spec = importlib.util.spec_from_file_location("gerar_mapa", os.path.join(os.path.dirname(__file__), "gerar-mapa.py"))
+gm = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gm)
+
+JUNTOS = 0.07  # toques mais próximos que isso viram um acorde
+LONGA = 0.3  # segurou mais que isso = nota longa
+GRADE = 0.05  # até essa distância da grade de 16 avos, encaixa na grade
+ATAQUE = 0.06  # senão, até essa distância de um ataque da guitarra, encaixa no ataque
+
+
+def agrupar_toques(toques):
+    """Toques simultâneos -> uma nota com N teclas."""
+    notas = []
+    for tq in sorted(toques, key=lambda x: x["t"]):
+        if notas and tq["t"] - notas[-1]["t"] <= JUNTOS:
+            n = notas[-1]
+            n["teclas"].add(tq["tecla"])
+            n["dur"] = max(n["dur"], tq["dur"])
+        else:
+            notas.append({"t": tq["t"], "dur": tq["dur"], "teclas": {tq["tecla"]}})
+    return notas
+
+
+def corrigir_atraso(notas, tempos):
+    """Mediana da distância até o ataque mais próximo = atraso do teclado + som."""
+    difs = []
+    for n in notas:
+        i = np.searchsorted(tempos, n["t"])
+        cand = [tempos[j] - n["t"] for j in (i - 1, i) if 0 <= j < len(tempos)]
+        d = min(cand, key=abs) if cand else 1
+        if abs(d) < 0.2:
+            difs.append(d)
+    return float(np.median(difs)) if difs else 0.0
+
+
+def montar(pasta, guitarra, saida):
+    with open(os.path.join(pasta, "gravacao.json"), encoding="utf-8") as fp:
+        grav = json.load(fp)
+    bpm = float(grav.get("bpm", 90))
+    a = gm.analisar(guitarra, bpm)
+    tempos = a["tempos"]
+    fase, batida, passo16 = a["fase"], a["batida"], a["passo16"]
+
+    notas = agrupar_toques(grav["toques"])
+    atraso = corrigir_atraso(notas, tempos)
+    print(f"{len(grav['toques'])} toques -> {len(notas)} notas; atraso corrigido: {atraso * 1000:+.0f} ms")
+
+    # ---- encaixe ----
+    na_grade = no_ataque = 0
+    for n in notas:
+        t = n["t"] + atraso
+        g = fase + round((t - fase) / passo16) * passo16
+        if abs(t - g) <= GRADE:
+            t, na_grade = g, na_grade + 1
+        else:
+            i = np.searchsorted(tempos, t)
+            cand = [tempos[j] for j in (i - 1, i) if 0 <= j < len(tempos)]
+            if cand:
+                at = min(cand, key=lambda c: abs(c - t))
+                if abs(at - t) <= ATAQUE:
+                    t, no_ataque = float(at), no_ataque + 1
+        n["t"] = round(float(t), 3)
+        if n["dur"] >= LONGA:
+            fim = n["t"] + n["dur"]
+            fim = fase + round((fim - fase) / passo16) * passo16
+            n["dur"] = round(max(fim - n["t"], passo16 * 2), 3)
+        else:
+            n["dur"] = 0
+    # dois toques que caíram no mesmo ponto viram um
+    unicas = []
+    for n in notas:
+        if unicas and abs(n["t"] - unicas[-1]["t"]) < 0.02:
+            u = unicas[-1]
+            u["teclas"] |= n["teclas"]
+            u["dur"] = max(u["dur"], n["dur"])
+        else:
+            unicas.append(n)
+    notas = unicas
+    # nota longa não pode passar por cima da próxima
+    for i in range(len(notas) - 1):
+        if notas[i]["dur"] and notas[i]["t"] + notas[i]["dur"] > notas[i + 1]["t"] - 0.08:
+            notas[i]["dur"] = round(max(0, notas[i + 1]["t"] - 0.08 - notas[i]["t"]), 3)
+            if notas[i]["dur"] < passo16 * 2:
+                notas[i]["dur"] = 0
+    print(f"encaixe: {na_grade} na grade, {no_ataque} no ataque da guitarra, {len(notas) - na_grade - no_ataque} no tempo tocado")
+
+    # ---- níveis ----
+    # Difícil é a gravação. Médio e Fácil são o Difícil com menos notas: cada nota
+    # que fica continua no mesmo tempo e na mesma coluna; só as colunas que o nível
+    # não tem são puxadas para a última que ele tem (no Médio, G vira F; no Fácil,
+    # F e G viram D).
+    def linhas(n, cols):
+        return [[n["t"], c, n["dur"]] for c in cols]
+
+    def simplificar(n_col, intervalo, max_acorde, dur_minima):
+        saida, ultimo, segura_ate = [], -9.0, {}
+        for n in notas:
+            if n["t"] - ultimo < intervalo - 0.02:
+                continue  # rápido demais para o nível: fica só a primeira do trecho
+            cols = sorted({min(k, n_col - 1) for k in n["teclas"]})
+            if len(cols) > max_acorde:
+                cols = [cols[0], cols[-1]] if max_acorde == 2 else [cols[0]]
+            ultimo = n["t"]
+            dur = n["dur"] if n["dur"] >= dur_minima else 0
+            for c in cols:
+                # coluna ainda segurando uma nota longa: a longa acaba antes desta
+                fim = segura_ate.get(c)
+                if fim is not None and fim > n["t"] - 0.08:
+                    for x in reversed(saida):
+                        if x[1] == c and x[2]:
+                            x[2] = round(max(0, n["t"] - 0.08 - x[0]), 3)
+                            if x[2] < passo16 * 2:
+                                x[2] = 0
+                            break
+                segura_ate[c] = n["t"] + dur
+            saida += linhas(dict(n, dur=dur), cols)
+        return saida
+
+    resultado = {"bpm": bpm, "offset": round(float(fase), 4), "duracao": round(a["dur_total"], 3), "niveis": {}}
+
+    dificil = []
+    for n in notas:
+        dificil += linhas(n, sorted(n["teclas"]))
+    # Médio: 4 colunas, notas a pelo menos 3/4 de batida uma da outra, acordes de até 2 notas
+    medio = simplificar(4, batida * 0.75, 2, 0)
+    # Fácil: 3 colunas, notas a pelo menos 1,5 batida uma da outra, uma nota por vez,
+    # só longas de uma batida ou mais
+    facil = simplificar(3, batida * 1.5, 1, batida)
+
+    for nome, lista, n_col in (("facil", facil, 3), ("medio", medio, 4), ("dificil", dificil, 5)):
+        resultado["niveis"][nome] = {"colunas": n_col, "notas": lista}
+        acordes = len(lista) - len({x[0] for x in lista})
+        print(f"{nome}: {len(lista)} notas, {sum(1 for x in lista if x[2])} longas, "
+              f"{acordes} notas extras de acorde, {len({x[0] for x in lista}) / (a['dur_total'] / 60):.0f} toques/min")
+
+    with open(saida, "w", encoding="utf-8") as fp:
+        json.dump(resultado, fp, separators=(",", ":"))
+
+
+if __name__ == "__main__":
+    montar(sys.argv[1], sys.argv[2], sys.argv[3])

@@ -1,0 +1,886 @@
+// Motor do jogo de ritmo: áudio (Web Audio), regras e desenho no canvas.
+// O relógio é sempre o do AudioContext — o da tela vai se descolando da música.
+
+export type Nivel = 'facil' | 'medio' | 'dificil'
+
+export type MapaNivel = { colunas: number; notas: [number, number, number][] }
+export type Mapa = { bpm: number; offset: number; duracao: number; niveis: Record<Nivel, MapaNivel> }
+
+export type Resultado = {
+  pontos: number
+  precisao: number
+  conceito: string
+  maiorCombo: number
+  perfeitos: number
+  bons: number
+  ok: number
+  erros: number
+  total: number
+}
+
+type Nota = {
+  t: number
+  col: number
+  dur: number
+  estado: 'pendente' | 'acertou' | 'errou'
+  segurando: boolean
+}
+
+type Particula = { x: number; y: number; vx: number; vy: number; vida: number; cor: string; rot: number; r: number }
+type Aviso = { texto: string; cor: string; vida: number; col: number }
+
+const ANTECEDENCIA = 3 // segundos de contagem antes da música
+const JANELA = 0.13 // tolerância máxima para acertar, em segundos
+const PERFEITO = 0.045
+const BOM = 0.09
+const FESTA = 3 // segundos de "YOU ROCK!!" antes da tela de pontuação
+const ALTURA_VIRTUAL = 250 // altura da pista em pixels de console
+const VISIVEL: Record<Nivel, number> = { facil: 2.1, medio: 1.7, dificil: 1.35 }
+export const TECLAS = ['a', 's', 'd', 'f', 'g']
+
+function cssVar(nome: string) {
+  return getComputedStyle(document.documentElement).getPropertyValue(nome).trim()
+}
+
+const SONS_ERRO = [1, 2, 3, 4, 5, 6].map((n) => `/jogo/erros/erro-${n}.mp3`)
+
+// fontes de videogame antigo não têm letras acentuadas (como nos jogos da época)
+export function semAcento(texto: string) {
+  return texto.normalize('NFD').replace(/[̀-ͯ]/g, '')
+}
+
+export class MotorJogo {
+  private ctx: AudioContext
+  private base: AudioBuffer | null = null
+  private guitarra: AudioBuffer | null = null
+  private fontes: AudioBufferSourceNode[] = []
+  private ganhoGuitarra: GainNode
+  private ganhoSom: GainNode
+  private sonsErro: AudioBuffer[] = []
+  private ultimoErro = -1
+
+  private canvas: HTMLCanvasElement
+  private g: CanvasRenderingContext2D
+  private W = 0
+  private H = 0
+  private raf = 0
+  private ultimoQuadro = 0
+
+  private mapa: Mapa | null = null
+  private fim: number | null = null // segundo da música em que a partida acaba
+  private festa: number | null = null // momento em que começou o "YOU ROCK!!"
+  private ganhoBase: GainNode | null = null
+  private nivel: Nivel = 'medio'
+  // a pista tem sempre 5 colunas; nos níveis mais fáceis as notas só usam as primeiras
+  private readonly colunas = 5
+  private notas: Nota[] = []
+  private primeiraPendente = 0
+  private inicio = 0
+  private rodando = false
+  private pausado = false
+  private ajuste = 0 // ms, calibração do jogador
+
+  private pressionadas: boolean[] = []
+  private ponteiros = new Map<number, number>()
+  private particulas: Particula[] = []
+  private avisos: Aviso[] = []
+  private brilho: number[] = []
+
+  private pontos = 0
+  private combo = 0
+  private maiorCombo = 0
+  private perfeitos = 0
+  private bons = 0
+  private oks = 0
+  private erros = 0
+
+  private cores: string[] = []
+  private corCreme = '#fff'
+  private toque = false
+  private fonteTexto = 'sans-serif'
+  private corEscura = '#000'
+  private escala = 2 // pixels da tela por pixel do jogo
+  private sprites = new Map<string, HTMLCanvasElement>()
+
+  onFim: (r: Resultado) => void = () => {}
+  onPausa: (pausado: boolean) => void = () => {}
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas
+    this.g = canvas.getContext('2d')!
+    this.ctx = new AudioContext({ latencyHint: 'interactive' })
+    this.ganhoGuitarra = this.ctx.createGain()
+    this.ganhoGuitarra.connect(this.ctx.destination)
+    this.ganhoSom = this.ctx.createGain()
+    this.ganhoSom.gain.value = 0.8
+    this.ganhoSom.connect(this.ctx.destination)
+
+    this.lerTema()
+    this.redimensionar()
+    window.addEventListener('resize', this.redimensionar)
+    window.addEventListener('keydown', this.teclaDesce)
+    window.addEventListener('keyup', this.teclaSobe)
+    document.addEventListener('visibilitychange', this.aoEsconder)
+    canvas.addEventListener('pointerdown', this.toqueDesce)
+    canvas.addEventListener('pointerup', this.toqueSobe)
+    canvas.addEventListener('pointercancel', this.toqueSobe)
+    this.raf = requestAnimationFrame(this.quadro)
+  }
+
+  // `fim`: segundo da música em que a partida acaba (sem ele, vai até o fim do áudio)
+  async carregar(urlBase: string, urlGuitarra: string, urlMapa: string, fim?: number) {
+    this.fim = fim ?? null
+    const baixar = async (url: string) => {
+      const r = await fetch(url)
+      if (!r.ok) throw new Error(`Falha ao baixar ${url}`)
+      return r
+    }
+    const [b, gt, m] = await Promise.all([baixar(urlBase), baixar(urlGuitarra), baixar(urlMapa)])
+    const [ab, ag, mapa] = await Promise.all([b.arrayBuffer(), gt.arrayBuffer(), m.json()])
+    ;[this.base, this.guitarra] = await Promise.all([this.ctx.decodeAudioData(ab), this.ctx.decodeAudioData(ag)])
+    this.mapa = mapa
+    // sons de erro: se algum falhar, o jogo segue sem ele
+    const sons = await Promise.all(
+      SONS_ERRO.map((url) =>
+        fetch(url)
+          .then((r) => r.arrayBuffer())
+          .then((a) => this.ctx.decodeAudioData(a))
+          .catch(() => null),
+      ),
+    )
+    this.sonsErro = sons.filter((s): s is AudioBuffer => s !== null)
+  }
+
+  destruir() {
+    this.pararFontes()
+    cancelAnimationFrame(this.raf)
+    window.removeEventListener('resize', this.redimensionar)
+    window.removeEventListener('keydown', this.teclaDesce)
+    window.removeEventListener('keyup', this.teclaSobe)
+    document.removeEventListener('visibilitychange', this.aoEsconder)
+    this.canvas.removeEventListener('pointerdown', this.toqueDesce)
+    this.canvas.removeEventListener('pointerup', this.toqueSobe)
+    this.canvas.removeEventListener('pointercancel', this.toqueSobe)
+    this.ctx.close()
+  }
+
+  async iniciar(nivel: Nivel, ajusteMs: number) {
+    if (!this.mapa || !this.base || !this.guitarra) return
+    await this.ctx.resume()
+    this.pararFontes()
+    this.nivel = nivel
+    this.ajuste = ajusteMs
+    const dados = this.mapa.niveis[nivel]
+    this.notas = dados.notas.map(([t, col, dur]) => ({ t, col, dur, estado: 'pendente', segurando: false }))
+    this.primeiraPendente = 0
+    this.pressionadas = new Array(this.colunas).fill(false)
+    this.brilho = new Array(this.colunas).fill(0)
+    this.ponteiros.clear()
+    this.particulas = []
+    this.avisos = []
+    this.pontos = this.combo = this.maiorCombo = 0
+    this.perfeitos = this.bons = this.oks = this.erros = 0
+    this.festa = null
+    this.lerTema()
+
+    this.inicio = this.ctx.currentTime + ANTECEDENCIA
+    this.ganhoGuitarra.gain.cancelScheduledValues(0)
+    this.ganhoGuitarra.gain.value = 1
+    const fb = this.ctx.createBufferSource()
+    fb.buffer = this.base
+    this.ganhoBase = this.ctx.createGain()
+    this.ganhoBase.gain.value = 0.9
+    fb.connect(this.ganhoBase).connect(this.ctx.destination)
+    const fg = this.ctx.createBufferSource()
+    fg.buffer = this.guitarra
+    fg.connect(this.ganhoGuitarra)
+    fb.start(this.inicio)
+    fg.start(this.inicio)
+    this.fontes = [fb, fg]
+    this.rodando = true
+    this.pausado = false
+  }
+
+  pausar() {
+    if (!this.rodando || this.pausado || this.festa !== null) return
+    this.pausado = true
+    this.ctx.suspend()
+    this.pressionadas.fill(false)
+    this.onPausa(true)
+  }
+
+  async continuar() {
+    if (!this.pausado) return
+    await this.ctx.resume()
+    this.pausado = false
+    this.onPausa(false)
+  }
+
+  sair() {
+    this.rodando = false
+    this.pausado = false
+    this.pararFontes()
+    this.ctx.resume()
+  }
+
+  // ---------- tempo ----------
+
+  // para o clipe do fundo acompanhar: posição da música e se está tocando
+  situacao() {
+    return { t: this.agora(), rodando: this.rodando, pausado: this.pausado }
+  }
+
+  private latencia() {
+    const saida = this.ctx.outputLatency || this.ctx.baseLatency || 0
+    return saida + this.ajuste / 1000
+  }
+
+  // posição da música que o jogador está ouvindo agora
+  private agora() {
+    return this.ctx.currentTime - this.inicio - this.latencia()
+  }
+
+  private pararFontes() {
+    for (const f of this.fontes) {
+      try {
+        f.stop()
+      } catch {
+        /* já parada */
+      }
+      f.disconnect()
+    }
+    this.fontes = []
+  }
+
+  // ---------- regras ----------
+
+  private multiplicador() {
+    return Math.min(4, 1 + Math.floor(this.combo / 10))
+  }
+
+  private guitarraLigada(ligada: boolean) {
+    const g = this.ganhoGuitarra.gain
+    g.cancelScheduledValues(this.ctx.currentTime)
+    g.setTargetAtTime(ligada ? 1 : 0, this.ctx.currentTime, ligada ? 0.005 : 0.03)
+  }
+
+  private quebrarCombo() {
+    this.combo = 0
+    this.guitarraLigada(false)
+  }
+
+  private pressionar(col: number) {
+    if (!this.rodando || this.pausado || this.festa !== null || col < 0 || col >= this.colunas) return
+    this.pressionadas[col] = true
+    const t = this.agora()
+    let alvo: Nota | null = null
+    for (let i = this.primeiraPendente; i < this.notas.length; i++) {
+      const n = this.notas[i]
+      if (n.t > t + JANELA) break
+      if (n.estado === 'pendente' && n.col === col && Math.abs(n.t - t) <= JANELA) {
+        alvo = n
+        break
+      }
+    }
+    if (!alvo) {
+      // palhetada no vazio: som de erro e combo quebrado
+      this.somErro()
+      if (this.combo > 0) this.avisar('Errou', this.cores[col], col)
+      this.quebrarCombo()
+      return
+    }
+    const dt = Math.abs(alvo.t - t)
+    alvo.estado = 'acertou'
+    let base: number
+    if (dt <= PERFEITO) {
+      this.perfeitos++
+      base = 100
+      this.avisar('Perfeito!', this.corCreme, col)
+    } else if (dt <= BOM) {
+      this.bons++
+      base = 70
+      this.avisar('Bom', this.cores[col], col)
+    } else {
+      this.oks++
+      base = 40
+      this.avisar('Quase', this.cores[col], col)
+    }
+    this.combo++
+    this.maiorCombo = Math.max(this.maiorCombo, this.combo)
+    this.pontos += base * this.multiplicador()
+    if (alvo.dur > 0) alvo.segurando = true
+    this.guitarraLigada(true)
+    this.brilho[col] = 1
+    this.explodir(col)
+  }
+
+  private soltar(col: number) {
+    if (col < 0 || col >= this.colunas) return
+    this.pressionadas[col] = false
+    if (!this.rodando || this.pausado) return
+    const t = this.agora()
+    for (const n of this.notas) {
+      if (n.col === col && n.segurando) {
+        n.segurando = false
+        if (t < n.t + n.dur - 0.12) this.guitarraLigada(false)
+      }
+    }
+  }
+
+  private atualizar(dt: number) {
+    if (!this.rodando || this.pausado || !this.mapa) return
+    const t = this.agora()
+
+    while (this.primeiraPendente < this.notas.length) {
+      const n = this.notas[this.primeiraPendente]
+      if (n.estado === 'pendente' && n.t < t - JANELA) {
+        n.estado = 'errou'
+        this.erros++
+        this.quebrarCombo()
+      } else if (n.estado === 'pendente') {
+        break
+      }
+      this.primeiraPendente++
+    }
+
+    for (const n of this.notas) {
+      if (!n.segurando) continue
+      if (t >= n.t + n.dur) {
+        n.segurando = false
+      } else {
+        this.pontos += dt * 60 * this.multiplicador()
+        this.brilho[n.col] = Math.max(this.brilho[n.col], 0.6)
+        if (Math.random() < dt * 20) this.explodir(n.col, 1)
+      }
+    }
+
+    if (this.festa === null && t > this.duracaoJogo()) this.comemorar(t)
+    if (this.festa !== null && t - this.festa > FESTA) this.terminar()
+  }
+
+  private duracaoJogo() {
+    return this.fim ?? (this.mapa?.duracao ?? 0) + 0.6
+  }
+
+  // fim da música: "YOU ROCK!!", explosão, a música vai sumindo e depois vem a pontuação
+  private comemorar(t: number) {
+    this.festa = t
+    this.pressionadas.fill(false)
+    for (const n of this.notas) n.segurando = false
+    const agora = this.ctx.currentTime
+    for (const ganho of [this.ganhoGuitarra.gain, this.ganhoBase?.gain]) {
+      if (!ganho) continue
+      ganho.cancelScheduledValues(agora)
+      ganho.setValueAtTime(ganho.value, agora)
+      ganho.linearRampToValueAtTime(0, agora + FESTA)
+    }
+    this.somExplosao()
+    for (let i = 0; i < 60; i++) {
+      const ang = Math.random() * Math.PI * 2
+      const v = 40 + Math.random() * 140
+      this.particulas.push({
+        x: this.W / 2,
+        y: this.H * 0.42,
+        vx: Math.cos(ang) * v,
+        vy: Math.sin(ang) * v - 40,
+        vida: 1 + Math.random() * 1.2,
+        cor: this.cores[i % this.cores.length],
+        rot: 0,
+        r: Math.random() < 0.5 ? 2 : 3,
+      })
+    }
+  }
+
+  private terminar() {
+    this.rodando = false
+    this.festa = null
+    this.pararFontes()
+    const total = this.notas.length
+    const precisao = total ? (this.perfeitos + this.bons * 0.75 + this.oks * 0.45) / total : 0
+    const conceito =
+      precisao >= 0.95 ? 'S' : precisao >= 0.85 ? 'A' : precisao >= 0.7 ? 'B' : precisao >= 0.5 ? 'C' : 'D'
+    this.onFim({
+      pontos: Math.round(this.pontos),
+      precisao,
+      conceito,
+      maiorCombo: this.maiorCombo,
+      perfeitos: this.perfeitos,
+      bons: this.bons,
+      ok: this.oks,
+      erros: this.erros,
+      total,
+    })
+  }
+
+  // ---------- som de explosão ----------
+
+  private somExplosao() {
+    const c = this.ctx
+    const t = c.currentTime
+    const dur = 1.6
+    // ruído com amostras repetidas: soa granulado como nos consoles
+    const n = Math.floor(c.sampleRate * dur)
+    const buf = c.createBuffer(1, n, c.sampleRate)
+    const d = buf.getChannelData(0)
+    let v = 0
+    for (let i = 0; i < n; i++) {
+      if (i % 24 === 0) v = Math.random() * 2 - 1
+      d[i] = v
+    }
+    const ruido = c.createBufferSource()
+    ruido.buffer = buf
+    const filtro = c.createBiquadFilter()
+    filtro.type = 'lowpass'
+    filtro.frequency.setValueAtTime(4000, t)
+    filtro.frequency.exponentialRampToValueAtTime(120, t + dur)
+    const gr = c.createGain()
+    gr.gain.setValueAtTime(0.9, t)
+    gr.gain.exponentialRampToValueAtTime(0.001, t + dur)
+    ruido.connect(filtro).connect(gr).connect(this.ganhoSom)
+    ruido.start(t)
+
+    const boom = c.createOscillator()
+    boom.type = 'square'
+    boom.frequency.setValueAtTime(110, t)
+    boom.frequency.exponentialRampToValueAtTime(30, t + 0.7)
+    const gb = c.createGain()
+    gb.gain.setValueAtTime(0.5, t)
+    gb.gain.exponentialRampToValueAtTime(0.001, t + 0.8)
+    boom.connect(gb).connect(this.ganhoSom)
+    boom.start(t)
+    boom.stop(t + 0.8)
+  }
+
+  // ---------- som de erro ----------
+
+  // um dos sons de erro, sorteado, sem repetir o anterior
+  private somErro() {
+    const n = this.sonsErro.length
+    if (!n) return
+    let i = Math.floor(Math.random() * n)
+    if (n > 1 && i === this.ultimoErro) i = (i + 1 + Math.floor(Math.random() * (n - 1))) % n
+    this.ultimoErro = i
+    const f = this.ctx.createBufferSource()
+    f.buffer = this.sonsErro[i]
+    f.connect(this.ganhoSom)
+    f.start()
+  }
+
+  // ---------- entrada ----------
+
+  private teclaDesce = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+      if (this.pausado) this.continuar()
+      else this.pausar()
+      return
+    }
+    const col = TECLAS.indexOf(e.key.toLowerCase())
+    if (col < 0 || col >= this.colunas || !this.rodando) return
+    e.preventDefault()
+    if (e.repeat) return
+    this.pressionar(col)
+  }
+
+  private teclaSobe = (e: KeyboardEvent) => {
+    const col = TECLAS.indexOf(e.key.toLowerCase())
+    if (col >= 0) this.soltar(col)
+  }
+
+  private colunaNoX(x: number) {
+    const { esquerda, larguraColuna } = this.geometria()
+    return Math.max(0, Math.min(this.colunas - 1, Math.floor((x - esquerda) / larguraColuna)))
+  }
+
+  private toqueDesce = (e: PointerEvent) => {
+    if (!this.rodando || this.pausado) return
+    e.preventDefault()
+    const r = this.canvas.getBoundingClientRect()
+    const col = this.colunaNoX((e.clientX - r.left) / this.escala)
+    this.ponteiros.set(e.pointerId, col)
+    this.pressionar(col)
+  }
+
+  private toqueSobe = (e: PointerEvent) => {
+    const col = this.ponteiros.get(e.pointerId)
+    if (col === undefined) return
+    this.ponteiros.delete(e.pointerId)
+    this.soltar(col)
+  }
+
+  private aoEsconder = () => {
+    if (document.hidden) this.pausar()
+  }
+
+  // ---------- desenho ----------
+
+  private texto(t: string) {
+    return semAcento(t)
+  }
+
+  private lerTema() {
+    const paleta = [
+      cssVar('--color-red-bright'),
+      cssVar('--color-orange'),
+      cssVar('--color-mustard'),
+      cssVar('--color-rose'),
+      cssVar('--accent-text'),
+    ]
+    this.cores = paleta
+    this.corCreme = cssVar('--color-cream')
+    this.toque = matchMedia('(pointer: coarse)').matches
+    // fonte de videogame quando a página tem (--font-pixel); senão, as da marca
+    const css = getComputedStyle(this.canvas)
+    const pixel = css.getPropertyValue('--font-pixel').trim()
+    this.fonteTexto = pixel || css.getPropertyValue('--font-body').trim() || 'sans-serif'
+    this.corEscura = cssVar('--color-black')
+  }
+
+  // A pista é desenhada numa resolução baixa (uns 250 px de altura, como num console de
+  // 16 bits) e ampliada sem suavizar. Círculos, flores e retas são montados pixel a pixel.
+  private redimensionar = () => {
+    const r = this.canvas.getBoundingClientRect()
+    this.escala = Math.max(2, Math.round(r.height / ALTURA_VIRTUAL))
+    this.W = Math.ceil(r.width / this.escala)
+    this.H = Math.ceil(r.height / this.escala)
+    this.canvas.width = this.W
+    this.canvas.height = this.H
+    this.g.imageSmoothingEnabled = false
+  }
+
+  private geometria() {
+    const largura = Math.min(this.W * 0.94, this.colunas * 44)
+    const larguraColuna = largura / this.colunas
+    return {
+      largura,
+      larguraColuna,
+      esquerda: this.W / 2 - largura / 2,
+      linhaY: Math.round(this.H * 0.8),
+      fugaY: Math.round(this.H * 0.04),
+    }
+  }
+
+  // d = segundos à frente da linha de acerto -> escala de perspectiva e Y na tela
+  private projetar(d: number) {
+    const { linhaY, fugaY } = this.geometria()
+    const k = 3 / VISIVEL[this.nivel]
+    const s = 1 / (1 + Math.max(d, -0.3) * k)
+    return { s, y: linhaY - (linhaY - fugaY) * (1 - s) }
+  }
+
+  // inverso de projetar: escala de perspectiva numa linha da tela
+  private escalaNoY(y: number) {
+    const { linhaY, fugaY } = this.geometria()
+    return 1 - (linhaY - y) / (linhaY - fugaY)
+  }
+
+  private xColuna(col: number, s: number) {
+    const { larguraColuna } = this.geometria()
+    return this.W / 2 + (col - (this.colunas - 1) / 2) * larguraColuna * s
+  }
+
+  private quadro = (ms: number) => {
+    const dt = Math.min(0.05, (ms - (this.ultimoQuadro || ms)) / 1000)
+    this.ultimoQuadro = ms
+    this.atualizar(dt)
+    this.desenhar(dt)
+    this.raf = requestAnimationFrame(this.quadro)
+  }
+
+  // ---------- sprites gerados pixel a pixel (guardados por tamanho/cor) ----------
+
+  private sprite(chave: string, lado: number, pintar: (x: number, y: number) => string | null) {
+    let c = this.sprites.get(chave)
+    if (c) return c
+    c = document.createElement('canvas')
+    c.width = c.height = lado
+    const g = c.getContext('2d')!
+    for (let y = 0; y < lado; y++) {
+      for (let x = 0; x < lado; x++) {
+        const cor = pintar(x, y)
+        if (!cor) continue
+        g.fillStyle = cor
+        g.fillRect(x, y, 1, 1)
+      }
+    }
+    this.sprites.set(chave, c)
+    return c
+  }
+
+  // disco (ou anel, com `espessura`) de raio r
+  private disco(r: number, cor: string, espessura = 0) {
+    return this.sprite(`disco:${r}:${cor}:${espessura}`, r * 2, (x, y) => {
+      const d = Math.hypot(x + 0.5 - r, y + 0.5 - r)
+      if (d > r) return null
+      if (espessura && d <= r - espessura) return null
+      return cor
+    })
+  }
+
+  // flor de cerejeira com contorno escuro; `giro` em 5 passos (a flor se repete a cada 72°)
+  private florSprite(r: number, cor: string, giro: number) {
+    const lado = r * 2 + 2
+    const c = lado / 2
+    const rot = (giro * Math.PI * 2) / 25
+    const passo = (Math.PI * 2) / 5
+    const dentro = (x: number, y: number) => {
+      const dx = x + 0.5 - c
+      const dy = y + 0.5 - c
+      const d = Math.hypot(dx, dy)
+      if (d <= Math.max(1, r * 0.3)) return 'miolo'
+      let fi = (Math.atan2(dy, dx) - rot) % passo
+      if (fi < 0) fi += passo
+      fi -= passo / 2
+      if (d > r * (0.5 + 0.5 * Math.cos(fi * 2.4))) return null
+      if (r >= 5 && Math.abs(fi) < 0.13 && d > r * 0.78) return null // pontinha recortada
+      return 'petala'
+    }
+    return this.sprite(`flor:${r}:${cor}:${giro}`, lado, (x, y) => {
+      const o = dentro(x, y)
+      if (o === 'miolo') return this.corCreme
+      if (o === 'petala') return cor
+      const vizinha = dentro(x - 1, y) || dentro(x + 1, y) || dentro(x, y - 1) || dentro(x, y + 1)
+      return vizinha ? this.corEscura : null
+    })
+  }
+
+  private carimbar(img: HTMLCanvasElement, x: number, y: number) {
+    this.g.drawImage(img, Math.round(x - img.width / 2), Math.round(y - img.height / 2))
+  }
+
+  // transparência em degraus, como nos consoles
+  private alfa(a: number) {
+    return Math.round(Math.max(0, Math.min(1, a)) * 4) / 4
+  }
+
+  // ---------- quadro do jogo ----------
+
+  private desenhar(dt: number) {
+    const g = this.g
+    g.clearRect(0, 0, this.W, this.H)
+    if (!this.rodando && !this.pausado) return
+    const t = this.agora()
+    const vis = VISIVEL[this.nivel]
+    const { larguraColuna } = this.geometria()
+    const meia = (larguraColuna * this.colunas) / 2
+    const y0 = Math.round(this.projetar(vis).y)
+    const y1 = Math.round(this.projetar(-0.3).y)
+
+    // pista: uma linha de pixels por vez, clareando em faixas até perto
+    for (let y = y0; y <= y1; y++) {
+      const s = this.escalaNoY(y)
+      const faixa = Math.floor(((y - y0) / (y1 - y0 || 1)) * 4)
+      g.fillStyle = `rgba(255,255,255,${0.015 + faixa * 0.018})`
+      const w = Math.round(meia * s)
+      g.fillRect(Math.round(this.W / 2) - w, y, w * 2, 1)
+      // divisórias das colunas: um pixel por linha
+      for (let c = 0; c <= this.colunas; c++) {
+        const borda = c === 0 || c === this.colunas
+        g.fillStyle = borda ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.12)'
+        g.fillRect(Math.round(this.W / 2 + (c - this.colunas / 2) * larguraColuna * s), y, 1, 1)
+      }
+    }
+
+    // linhas de batida
+    if (this.mapa) {
+      const batida = 60 / this.mapa.bpm
+      const primeira = Math.ceil((t - 0.3 - this.mapa.offset) / batida)
+      for (let b = primeira; ; b++) {
+        const d = this.mapa.offset + b * batida - t
+        if (d > vis) break
+        const { s, y } = this.projetar(d)
+        const forte = b % 4 === 0
+        // uma linha por batida e uma mais forte por compasso (os degraus de alfa são de 0,25)
+        const surge = Math.min(1, (vis - d) / 0.4)
+        g.fillStyle = `rgba(255,255,255,${Math.max(0.25, this.alfa((forte ? 0.5 : 0.25) * surge))})`
+        if (surge < 0.3) continue
+        const w = Math.round(meia * s)
+        g.fillRect(Math.round(this.W / 2) - w, Math.round(y), w * 2, forte && s > 0.5 ? 2 : 1)
+      }
+    }
+
+    // alvos na linha de acerto
+    const linha = this.projetar(0)
+    const rAlvo = Math.max(4, Math.round(larguraColuna * 0.34))
+    for (let c = 0; c < this.colunas; c++) {
+      this.brilho[c] = Math.max(0, this.brilho[c] - dt * 4)
+      const x = this.xColuna(c, 1)
+      const aceso = this.pressionadas[c] ? 0.5 : 0
+      g.globalAlpha = this.alfa(0.25 + aceso + this.brilho[c] * 0.5)
+      this.carimbar(this.disco(rAlvo + (this.brilho[c] > 0.5 ? 1 : 0), this.cores[c]), x, linha.y)
+      g.globalAlpha = 1
+      this.carimbar(this.disco(rAlvo, this.cores[c], 2), x, linha.y)
+      if (!this.toque) {
+        g.globalAlpha = 0.75
+        this.textoPixel(TECLAS[c].toUpperCase(), x, linha.y + rAlvo + 5, 8, this.corCreme, 'center')
+        g.globalAlpha = 1
+      }
+    }
+
+    // notas (de trás para frente, para as de perto ficarem por cima)
+    for (let i = this.notas.length - 1; i >= this.primeiraPendente - 40 && i >= 0; i--) {
+      const n = this.notas[i]
+      const d = n.t - t
+      if (d > vis) continue
+      if (n.dur > 0 && (n.estado !== 'acertou' || n.segurando) && n.t + n.dur > t - 0.3) {
+        this.desenharCauda(n, t, vis)
+      }
+      if (n.estado === 'acertou' || d < -0.3 || this.festa !== null) continue
+      const { s, y } = this.projetar(d)
+      const fade = Math.min(1, (vis - d) / 0.35)
+      g.globalAlpha = this.alfa(n.estado === 'errou' ? 0.3 * fade : fade)
+      const r = Math.max(2, Math.round(larguraColuna * 0.36 * s))
+      this.carimbar(this.florSprite(r, this.cores[n.col], Math.floor(n.t * 6) % 5), this.xColuna(n.col, s), y)
+      g.globalAlpha = 1
+    }
+
+    this.desenharParticulas(dt)
+    this.desenharAvisos(dt, linha.y, rAlvo)
+    this.desenharPlacar(t)
+    if (this.festa !== null) this.desenharFesta(t - this.festa)
+  }
+
+  // "YOU ROCK!!": clarão, tremida e letras trocando de cor
+  private desenharFesta(passou: number) {
+    const g = this.g
+    if (passou < 0.2) {
+      g.fillStyle = this.corCreme
+      g.globalAlpha = this.alfa(1 - passou / 0.2)
+      g.fillRect(0, 0, this.W, this.H)
+      g.globalAlpha = 1
+    }
+    const tremor = passou < 0.6 ? Math.round((Math.random() - 0.5) * 6) : 0
+    const tamanho = this.W < 340 ? 16 : 32 // 10 letras de 32 px precisam de ~320 px
+    const cor = this.cores[Math.floor(passou * 10) % this.cores.length]
+    const y = Math.round(this.H * 0.42 - tamanho / 2)
+    this.textoPixel('YOU ROCK!!', this.W / 2 + tremor, y + tremor, tamanho, cor, 'center')
+  }
+
+  // nota longa: uma faixa montada linha a linha
+  private desenharCauda(n: Nota, t: number, vis: number) {
+    const g = this.g
+    const ini = Math.max(n.segurando ? 0 : n.t - t, -0.3)
+    const fim = Math.min(n.t + n.dur - t, vis)
+    if (fim <= ini) return
+    const ya = Math.round(this.projetar(ini).y)
+    const yb = Math.round(this.projetar(fim).y)
+    const { larguraColuna } = this.geometria()
+    g.globalAlpha = n.estado === 'errou' ? 0.25 : n.segurando ? 1 : 0.75
+    for (let y = yb; y <= ya; y++) {
+      const s = this.escalaNoY(y)
+      const x = Math.round(this.xColuna(n.col, s))
+      const w = Math.max(1, Math.round(larguraColuna * 0.1 * s))
+      g.fillStyle = this.cores[n.col]
+      g.fillRect(x - w, y, w * 2, 1)
+      // segurando: um fio claro correndo pelo meio
+      if (n.segurando && (y + Math.floor(t * 30)) % 4 < 2) {
+        g.fillStyle = this.corCreme
+        g.fillRect(x, y, 1, 1)
+      }
+    }
+    g.globalAlpha = 1
+  }
+
+  private explodir(col: number, qtd = 9) {
+    const { y } = this.projetar(0)
+    const x = this.xColuna(col, 1)
+    for (let i = 0; i < qtd; i++) {
+      const ang = -Math.PI / 2 + (Math.random() - 0.5) * 2.4
+      const v = 50 + Math.random() * 90
+      this.particulas.push({
+        x,
+        y,
+        vx: Math.cos(ang) * v,
+        vy: Math.sin(ang) * v,
+        vida: 0.7 + Math.random() * 0.4,
+        cor: Math.random() < 0.35 ? this.corCreme : this.cores[col],
+        rot: 0,
+        r: Math.random() < 0.5 ? 1 : 2,
+      })
+    }
+  }
+
+  // pétalas: quadradinhos de 1 ou 2 pixels caindo
+  private desenharParticulas(dt: number) {
+    const g = this.g
+    for (const p of this.particulas) {
+      p.vida -= dt
+      p.vy += 180 * dt
+      p.x += p.vx * dt
+      p.y += p.vy * dt
+      g.globalAlpha = this.alfa(p.vida * 1.6)
+      g.fillStyle = p.cor
+      g.fillRect(Math.round(p.x), Math.round(p.y), p.r, p.r)
+    }
+    g.globalAlpha = 1
+    this.particulas = this.particulas.filter((p) => p.vida > 0)
+  }
+
+  private avisar(texto: string, cor: string, col: number) {
+    this.avisos = this.avisos.filter((a) => a.col !== col)
+    this.avisos.push({ texto, cor, vida: 0.55, col })
+  }
+
+  private desenharAvisos(dt: number, linhaY: number, rAlvo: number) {
+    for (const a of this.avisos) {
+      a.vida -= dt
+      const subida = Math.round((0.55 - a.vida) * 24)
+      this.g.globalAlpha = this.alfa(a.vida * 3)
+      this.textoPixel(this.texto(a.texto), this.xColuna(a.col, 1), linhaY - rAlvo - 12 - subida, 8, a.cor, 'center')
+    }
+    this.g.globalAlpha = 1
+    this.avisos = this.avisos.filter((a) => a.vida > 0)
+  }
+
+  // texto na fonte pixel, em coordenada inteira e tamanho múltiplo de 8 (fica nítido), com sombra
+  private textoPixel(texto: string, x: number, y: number, tamanho: number, cor: string, alinhar: CanvasTextAlign) {
+    const g = this.g
+    g.font = `${tamanho}px ${this.fonteTexto}`
+    g.textAlign = alinhar
+    g.textBaseline = 'top'
+    g.fillStyle = this.corEscura
+    g.fillText(texto, Math.round(x) + 1, Math.round(y) + 1)
+    g.fillStyle = cor
+    g.fillText(texto, Math.round(x), Math.round(y))
+  }
+
+  private desenharPlacar(t: number) {
+    const g = this.g
+    const pad = 6
+    const dur = this.duracaoJogo() || 1
+
+    // progresso da música
+    g.fillStyle = 'rgba(255,255,255,0.15)'
+    g.fillRect(0, 0, this.W, 2)
+    g.fillStyle = this.cores[0]
+    g.fillRect(0, 0, Math.round(this.W * Math.max(0, Math.min(1, t / dur))), 2)
+
+    const grande = this.W < 260 ? 8 : 16
+    this.textoPixel(Math.round(this.pontos).toLocaleString('pt-BR'), pad, pad + 2, grande, this.corCreme, 'left')
+
+    const mult = this.multiplicador()
+    const corMult = mult > 1 ? this.cores[Math.min(mult, this.colunas) - 1] : this.corCreme
+    this.textoPixel(`x${mult}`, this.W - pad, pad + 2, grande, corMult, 'right')
+    if (this.combo > 1) {
+      g.globalAlpha = 0.75
+      this.textoPixel(this.texto(`${this.combo} em sequência`), this.W - pad, pad + grande + 6, 8, this.corCreme, 'right')
+      g.globalAlpha = 1
+    }
+
+    // barrinha do multiplicador (10 acertos por nível), em blocos
+    if (mult < 4) {
+      const blocos = this.combo % 10
+      for (let i = 0; i < 10; i++) {
+        g.fillStyle = i < blocos ? this.corCreme : 'rgba(255,255,255,0.15)'
+        g.fillRect(this.W - pad - (10 - i) * 4, pad + grande + 18, 3, 3)
+      }
+    }
+
+    if (t < 0) {
+      const n = Math.ceil(-t)
+      const frac = -t - Math.floor(-t)
+      g.globalAlpha = this.alfa(frac * 2)
+      this.textoPixel(String(n), this.W / 2, Math.round(this.H * 0.36), 32, this.corCreme, 'center')
+      g.globalAlpha = 1
+    }
+  }
+}

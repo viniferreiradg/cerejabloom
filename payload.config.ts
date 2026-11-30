@@ -14,6 +14,7 @@ import { Musicas } from './src/collections/Musicas'
 import { Videos } from './src/collections/Videos'
 import { Fotos } from './src/collections/Fotos'
 import { Imprensa } from './src/collections/Imprensa'
+import { Recordes } from './src/collections/Recordes'
 import { Landing } from './src/globals/Landing'
 import { SiteSettings } from './src/globals/SiteSettings'
 
@@ -59,7 +60,7 @@ export default buildConfig({
     fallbackLanguage: 'pt',
   },
   // A ordem aqui define a ordem dos grupos no menu do admin
-  collections: [Integrantes, Musicas, Videos, Fotos, Imprensa, Media, Users],
+  collections: [Integrantes, Musicas, Videos, Fotos, Imprensa, Recordes, Media, Users],
   globals: [Landing, SiteSettings],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || 'cerejabloom-secret-change-me',
