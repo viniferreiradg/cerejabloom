@@ -12,8 +12,16 @@ const SONS: Record<SomMenu, { notas: number[]; dur: number; onda: OscillatorType
 
 let ctx: AudioContext | null = null
 
+// No iPhone, o som do Web Audio sai como "toque" e some com a chave do silencioso.
+// Marcando a sessão como "playback" ele toca como música (iOS 16.4+, Safari e Chrome).
+export function liberarAudio() {
+  const sessao = (navigator as Navigator & { audioSession?: { type: string } }).audioSession
+  if (sessao && sessao.type !== 'playback') sessao.type = 'playback'
+}
+
 export function tocarSom(nome: SomMenu) {
   try {
+    liberarAudio()
     ctx ??= new AudioContext()
     if (ctx.state === 'suspended') ctx.resume()
   } catch {

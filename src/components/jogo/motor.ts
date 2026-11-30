@@ -1,6 +1,8 @@
 // Motor do jogo de ritmo: áudio (Web Audio), regras e desenho no canvas.
 // O relógio é sempre o do AudioContext — o da tela vai se descolando da música.
 
+import { liberarAudio } from './sons'
+
 export type Nivel = 'facil' | 'medio' | 'dificil'
 
 export type MapaNivel = { colunas: number; notas: [number, number, number][] }
@@ -108,6 +110,7 @@ export class MotorJogo {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     this.g = canvas.getContext('2d')!
+    liberarAudio()
     this.ctx = new AudioContext({ latencyHint: 'interactive' })
     this.ganhoGuitarra = this.ctx.createGain()
     this.ganhoGuitarra.connect(this.ctx.destination)
@@ -166,6 +169,7 @@ export class MotorJogo {
 
   async iniciar(nivel: Nivel, ajusteMs: number) {
     if (!this.mapa || !this.base || !this.guitarra) return
+    liberarAudio()
     await this.ctx.resume()
     this.pararFontes()
     this.nivel = nivel
