@@ -16,6 +16,22 @@ const ESPERA_SEM_VIDEO = 4 // segundos no espaço reservado antes dos botões
 // até a pessoa voltar para o jogo
 const MUSICA_DEPOIS = '/jogo/final/souvenir-depois.m4a'
 
+// baixa o vídeo inteiro antes da hora (o jogo chama quando a última música começa), para ele
+// abrir sem espera; se não der, toca direto do endereço
+let videoBaixado: Promise<string> | null = null
+export function prepararFinal() {
+  if (!VIDEO_FINAL) return Promise.resolve('')
+  const src = VIDEO_FINAL
+  videoBaixado ??= fetch(src)
+    .then((r) => (r.ok ? r.blob() : Promise.reject(r.status)))
+    .then((b) => URL.createObjectURL(b))
+    .catch(() => {
+      videoBaixado = null // tenta de novo na próxima
+      return src
+    })
+  return videoBaixado
+}
+
 const FALHA = 1.6 // segundos de tela falhando
 const SINAL = 0.9 // segundos do celular "pegando o sinal", com falhas, antes do vídeo tocar
 const LINHAS = ['> Acesso não autorizado', '> Sinal da Cereja Bloom detectado', '> Abrindo transmissão...']
@@ -125,6 +141,9 @@ export default function Invasao({
   onSair: () => void // Esc
 }) {
   const [fase, setFase] = useState<Fase>('falha')
+  const [carregando, setCarregando] = useState(true) // o vídeo ainda não começou, ou travou para carregar
+  const [url, setUrl] = useState<string | undefined>(undefined) // o vídeo, depois de baixado
+  const entrou = useRef(0) // quando o celular apareceu
   const video = useRef<HTMLVideoElement>(null)
   const audios = useRef<{ antes: AudioBuffer; depois: AudioBuffer | null } | null>(null)
   const semAudio = useRef(false) // não deu para carregar o som: o vídeo toca com o dele
@@ -144,6 +163,9 @@ export default function Invasao({
   }
   useEffect(() => {
     let vivo = true
+    prepararFinal().then((u) => {
+      if (vivo) setUrl(u || undefined)
+    })
     Promise.all([carregarAudio(AUDIO_FINAL), carregarAudio(MUSICA_DEPOIS).catch(() => null)]).then(
       ([antes, depois]) => {
         if (!vivo) return
@@ -165,6 +187,10 @@ export default function Invasao({
   useEffect(() => {
     if (fase !== 'video') return
     somFalha(SINAL)
+    entrou.current = performance.now()
+  }, [fase])
+  useEffect(() => {
+    if (fase !== 'video' || !url) return
     const id = setTimeout(() => {
       const el = video.current
       if (!el) return
@@ -173,9 +199,9 @@ export default function Invasao({
         el.muted = true
         el.play().catch(() => setFase('botoes'))
       })
-    }, SINAL * 1000)
+    }, Math.max(0, SINAL * 1000 - (performance.now() - entrou.current)))
     return () => clearTimeout(id)
-  }, [fase])
+  }, [fase, url])
 
   // a tela falha por um tempo e cai no preto do terminal
   useEffect(() => {
@@ -224,20 +250,35 @@ export default function Invasao({
               <video
                 ref={video}
                 className="jogo__celular-video"
-                src={VIDEO_FINAL}
+                src={url}
                 playsInline
                 muted
                 preload="auto"
-                onPlaying={acompanhar}
+                onPlaying={() => {
+                  setCarregando(false)
+                  acompanhar()
+                }}
                 onPause={silenciar}
-                onWaiting={silenciar}
-                onEnded={() => setFase('botoes')}
+                onWaiting={() => {
+                  setCarregando(true)
+                  silenciar()
+                }}
+                onEnded={() => {
+                  setCarregando(false)
+                  setFase('botoes')
+                }}
                 onError={() => setFase('botoes')}
               />
             ) : (
               <div className="jogo__celular-vazio">
                 <span className="jogo__celular-rec">● REC</span>
                 <span>{px('Vídeo da banda')}</span>
+              </div>
+            )}
+            {VIDEO_FINAL && fase === 'video' && carregando && (
+              <div className="jogo__celular-carregando" role="status">
+                <span className="jogo__celular-roda" aria-hidden="true" />
+                {px('Carregando vídeo')}
               </div>
             )}
             {fase === 'video' && (

@@ -1729,6 +1729,50 @@ p {
   object-fit: cover;
 }
 
+/* vídeo carregando: só aparece se passar do tempo da entrada falhando (0.9 s) */
+.jogo__celular-carregando {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  font-size: 0.75em;
+  color: var(--color-cream);
+  background: rgb(0 0 0 / 0.5);
+  animation: jogo-celular-carregando 0.2s ease 1s both;
+}
+
+/* oito blocos em roda, um passo por vez, como nos consoles */
+.jogo__celular-roda {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: 1.5rem;
+  box-shadow:
+    0 -1.5rem 0 var(--color-cream),
+    1rem -1rem 0 var(--accent-text),
+    1.5rem 0 0 var(--accent-text),
+    1rem 1rem 0 var(--accent),
+    0 1.5rem 0 var(--accent),
+    -1rem 1rem 0 var(--accent),
+    -1.5rem 0 0 color-mix(in srgb, var(--accent) 50%, transparent),
+    -1rem -1rem 0 color-mix(in srgb, var(--accent) 25%, transparent);
+  animation: jogo-celular-roda 0.8s steps(8) infinite;
+}
+
+@keyframes jogo-celular-carregando {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes jogo-celular-roda {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
 /* espaço do vídeo enquanto ele não chega */
 .jogo__celular-vazio {
   display: flex;

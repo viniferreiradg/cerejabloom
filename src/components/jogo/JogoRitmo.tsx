@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { salvarRecorde } from '@/app/(frontend)/game/actions'
 import { chavePlacar, TOPO, type Placar } from '@/lib/jogo/placar'
 import AberturaContra, { marcaDaAbertura } from './AberturaContra'
-import Invasao from './Invasao'
+import Invasao, { prepararFinal } from './Invasao'
 import ClipeFundo from './ClipeFundo'
 import { assinarEntrada, modoEntrada, vigiarEntrada, type ModoEntrada } from './entrada'
 import { compartilhar, copiarLink, gerarCard, noCelular, type DadosCard } from './compartilhar'
@@ -999,6 +999,12 @@ export default function JogoRitmo({
     setPausado(false)
     motorRef.current?.iniciar(n, ajuste)
   }
+
+  // na última música, o vídeo do final já vai baixando
+  useEffect(() => {
+    if (tela !== 'jogando' || !recrutamento || !musica || ler(VAGA_VISTA)) return
+    if (faixas.findIndex((f) => f.musica?.slug === musica.slug) === ultimaJogavel(faixas)) prepararFinal()
+  }, [tela, recrutamento, musica, faixas])
 
   const comecarTreino = () => {
     setEstadoTreino(null)
