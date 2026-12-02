@@ -23,9 +23,21 @@ export const FAIXAS: FaixaJogo[] = [
       guitarra: '/jogo/souvenir/guitarra.m4a',
       mapa: '/jogo/souvenir/mapa.json',
       clipe: '/jogo/souvenir/clipe.mp4',
-      fim: 200.44, // 3:20.440
+      fim: 203.868, // 3:23.868
     },
   },
-  // Desaforo: o clipe já está em /jogo/desaforo/clipe.mp4, falta a música
-  { titulo: 'Desaforo' },
+  {
+    titulo: 'Desaforo',
+    // nos solos de teclado (0:13.262–0:37.529 e 3:28.205 até o fim) o áudio do jogador é o
+    // teclado e a guitarra vai para a base: quem joga toca o teclado, e só ele para quando erra
+    musica: {
+      slug: 'desaforo',
+      titulo: 'Desaforo',
+      base: '/jogo/desaforo/base.m4a',
+      guitarra: '/jogo/desaforo/guitarra.m4a',
+      mapa: '/jogo/desaforo/mapa.json',
+      clipe: '/jogo/desaforo/clipe.mp4',
+      fim: 243.541, // 4:03.541
+    },
+  },
 ]

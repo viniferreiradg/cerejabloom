@@ -3,6 +3,8 @@
 // Ferramenta interna: a gente toca junto com a música marcando onde tem nota
 // (A = nota, A+S = acorde, segurar = nota longa). O resultado vai para
 // seed-assets/jogo/<slug>/gravacao.json e o montar-mapa.py transforma em mapa.
+// Médio e Fácil também podem ser editados (gravacao-medio.json, 4 colunas; gravacao-facil.json,
+// 3 colunas); o Difícil é o padrão.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TECLAS } from './motor'
@@ -36,7 +38,10 @@ function cssVar(nome: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(nome).trim()
 }
 
-export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
+export type NivelGravador = 'dificil' | 'medio' | 'facil'
+
+export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: MusicaJogo; nivel?: NivelGravador }) {
+  const colunas = { dificil: 5, medio: 4, facil: 3 }[nivel]
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const geralRef = useRef<HTMLCanvasElement>(null)
 
@@ -98,7 +103,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         fetch(musica.base).then((r) => r.arrayBuffer()),
         fetch(musica.guitarra).then((r) => r.arrayBuffer()),
         fetch(musica.mapa).then((r) => r.json()),
-        fetch(`/game/gravar/salvar?slug=${musica.slug}`).then((r) => r.json()),
+        fetch(`/game/gravar/salvar?slug=${musica.slug}&nivel=${nivel}`).then((r) => r.json()),
       ])
       const [base, guitarra] = await Promise.all([ctx.decodeAudioData(ab), ctx.decodeAudioData(ag)])
       if (!vivo) return
@@ -130,7 +135,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       vivo = false
       ctx.close()
     }
-  }, [musica])
+  }, [musica, nivel])
 
   // ---------- relógio ----------
   const latencia = () => {
@@ -160,6 +165,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
   const salvar = useCallback(async () => {
     const corpo = {
       slug: musica.slug,
+      nivel,
       bpm: grade.current.bpm,
       // gravação que já está nos tempos do mapa continua marcada assim (o montar-mapa não corrige de novo)
       ...(corrigida.current && { corrigida: true }),
@@ -177,11 +183,12 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         body: JSON.stringify(corpo),
       })
       if (!r.ok) throw new Error()
-      setAviso(`Salvo: ${corpo.toques.length} toques em seed-assets/jogo/${musica.slug}/gravacao.json`)
+      const nome = nivel === 'dificil' ? 'gravacao' : `gravacao-${nivel}`
+      setAviso(`Salvo: ${corpo.toques.length} toques em seed-assets/jogo/${musica.slug}/${nome}.json`)
     } catch {
       setAviso('Não consegui salvar. O servidor de desenvolvimento está rodando?')
     }
-  }, [musica.slug])
+  }, [musica.slug, nivel])
 
   const tocar = useCallback(
     async (gravar: boolean) => {
@@ -268,7 +275,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       if ((e.target as HTMLElement)?.tagName === 'SELECT') return
       const k = e.key.toLowerCase()
       const tecla = TECLAS.indexOf(k)
-      if (tecla >= 0) {
+      if (tecla >= 0 && tecla < colunas) {
         e.preventDefault()
         if (e.repeat || modoRef.current !== 'gravando') return
         const pos = posicao()
@@ -313,7 +320,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
     }
     const sobe = (e: KeyboardEvent) => {
       const tecla = TECLAS.indexOf(e.key.toLowerCase())
-      if (tecla < 0 || modoRef.current !== 'gravando') return
+      if (tecla < 0 || tecla >= colunas || modoRef.current !== 'gravando') return
       const t = abertos.current.get(tecla)
       if (t === undefined) return
       abertos.current.delete(tecla)
@@ -326,7 +333,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       window.removeEventListener('keydown', desce)
       window.removeEventListener('keyup', sobe)
     }
-  }, [posicao, tocar, parar, irPara, desfazer, salvar])
+  }, [posicao, tocar, parar, irPara, desfazer, salvar, colunas])
 
   // ---------- cliques de conferência ----------
   const clique = (quando: number, dur: number, tecla: number) => {
@@ -424,7 +431,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         g.fillRect(x, 0, 1, H)
       }
 
-      const faixa = (H * 0.38) / 5
+      const faixa = (H * 0.38) / colunas
       const topo = H * 0.6
       const desenharToque = (t: number, dur: number, tecla: number, novo: boolean, marcado = false) => {
         const x = xDe(t)
@@ -456,7 +463,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
 
       g.fillStyle = 'rgba(249,248,237,0.5)'
       g.font = '600 11px sans-serif'
-      for (let k = 0; k < 5; k++) g.fillText(TECLAS[k].toUpperCase(), 6, topo + k * faixa + faixa / 2 + 4)
+      for (let k = 0; k < colunas; k++) g.fillText(TECLAS[k].toUpperCase(), 6, topo + k * faixa + faixa / 2 + 4)
 
       if (modoRef.current === 'gravando' && r.tomadaIni > t0) {
         g.fillStyle = 'rgba(232,17,47,0.12)'
@@ -491,7 +498,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
     }
     raf = requestAnimationFrame(desenhar)
     return () => cancelAnimationFrame(raf)
-  }, [posicao, parar])
+  }, [posicao, parar, colunas])
 
   // ---------- editar uma nota arrastando ----------
   // pelo corpo: move no tempo (para os lados) e troca de tecla (para cima/baixo);
@@ -502,10 +509,10 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
     const r = e.currentTarget.getBoundingClientRect()
     const x = e.clientX - r.left
     const y = e.clientY - r.top
-    const faixa = (r.height * 0.38) / 5
+    const faixa = (r.height * 0.38) / colunas
     const topo = r.height * 0.6
     const linha = Math.floor((y - topo) / faixa)
-    if (linha < 0 || linha > 4) return null
+    if (linha < 0 || linha > colunas - 1) return null
     const escala = escalaDe(r)
     const t0 = relogio.current.pos - JANELA_ANTES
     for (const q of toques.current) {
@@ -528,8 +535,8 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
 
   const linhaEm = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
-    const faixa = (r.height * 0.38) / 5
-    return Math.max(0, Math.min(4, Math.floor((e.clientY - r.top - r.height * 0.6) / faixa)))
+    const faixa = (r.height * 0.38) / colunas
+    return Math.max(0, Math.min(colunas - 1, Math.floor((e.clientY - r.top - r.height * 0.6) / faixa)))
   }
 
   // ---------- arrastar a agulha ----------
@@ -550,7 +557,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         const menorK = Math.min(...n.grupo.map((x) => x.tecla))
         const maiorK = Math.max(...n.grupo.map((x) => x.tecla))
         const dt2 = Math.max(dTempo, -menorT)
-        const dk = Math.max(-menorK, Math.min(4 - maiorK, dTecla))
+        const dk = Math.max(-menorK, Math.min(colunas - 1 - maiorK, dTecla))
         moverGrupo(n.grupo, dt2, dk)
       } else {
         const fimTempo = encaixar(n.t0 + dt, e.shiftKey)
@@ -566,7 +573,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       cx.y1 = e.clientY - r.top
       const escala = escalaDe(r)
       const t0 = relogio.current.pos - JANELA_ANTES
-      const faixa = (r.height * 0.38) / 5
+      const faixa = (r.height * 0.38) / colunas
       const topo = r.height * 0.6
       const [xa, xb] = [Math.min(cx.x0, cx.x1), Math.max(cx.x0, cx.x1)]
       const [ya, yb] = [Math.min(cx.y0, cx.y1), Math.max(cx.y0, cx.y1)]
@@ -674,7 +681,9 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       <header className="gravador__topo">
         <div>
           <span className="eyebrow">Ferramenta interna · gravar mapa</span>
-          <h1 className="gravador__titulo">{musica.titulo}</h1>
+          <h1 className="gravador__titulo">
+            {musica.titulo} · {{ dificil: 'Difícil', medio: 'Médio', facil: 'Fácil' }[nivel]}
+          </h1>
         </div>
         <div className="gravador__tempo">
           {tempoTexto}

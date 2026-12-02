@@ -47,6 +47,7 @@ type Tela =
   | 'jogando'
   | 'fim'
   | 'vaga'
+  | 'creditos'
 
 // telas em que a pista está rodando (música dos menus desligada, controle nas colunas)
 const EM_PARTIDA: Tela[] = ['jogando', 'treino']
@@ -67,40 +68,66 @@ const abrirTudo = () => process.env.NODE_ENV !== 'production' && new URLSearchPa
 
 // a primeira música está sempre aberta; cada outra abre quando a anterior foi zerada
 function liberada(faixas: FaixaJogo[], i: number) {
-  if (!faixas[i].musica) return false
+  if (!faixas[i]?.musica) return false // depois da última não tem próxima
   if (i === 0 || abrirTudo()) return true
   const anterior = faixas[i - 1].musica
   return !!anterior && !!ler(zerou(anterior.slug))
 }
+
+// ---------- créditos ----------
+const CREDITOS: { funcao: string; nome: string }[] = [
+  { funcao: 'Produtor, designer e programador', nome: 'Vini Ferreira' },
+  { funcao: 'Vocalista', nome: 'Chovvve' },
+  { funcao: 'Baixista', nome: 'Franciellen Berto' },
+  { funcao: 'Tecladista', nome: 'Hyuri de Souza' },
+  { funcao: 'Guitarrista', nome: 'Matheus Pires' },
+]
+const IMAGENS_DOS_CLIPES = ['Vitor Lopes - Arca Films', 'Wally Moraes - Lara Decker', 'Chovvve - Renato Machado']
 
 // ---------- recrutamento: a banda procurando guitarrista ----------
 // A cada música zerada um integrante fala, cada vez mais sério; depois da última música
 // jogável vem o final, com o convite. O final aparece sozinho uma vez e depois fica no menu.
 const VAGA_VISTA = 'jogo:vaga-vista'
 const INSTAGRAM_DIRECT = 'https://ig.me/m/cerejabloom'
-// quem fala depois de cada música zerada (a entrada é do baterista e o final, da vocalista)
-const FALAS: { quem: Integrante; texto: string }[] = [
-  { quem: 'baixista', texto: 'Peraí... você toca guitarra de verdade?' },
-  { quem: 'tecladista', texto: 'Tamo de olho em você. A vaga de guitarra tá aberta faz tempo...' },
+// quem fala depois de cada música zerada (a entrada é do baterista e o final, da vocalista).
+// Cada vez sai uma frase sorteada entre as do integrante.
+const FALAS: { quem: Integrante; textos: string[] }[] = [
+  {
+    quem: 'baixista',
+    textos: [
+      'Peraí... você toca guitarra de verdade?',
+      'Opa! Essa mão aí já tocou numa guitarra de verdade?',
+      'Calma... de onde saiu esse guitarrista?',
+      'Hmm... você manda bem. Tem banda?',
+    ],
+  },
+  {
+    quem: 'tecladista',
+    textos: [
+      'Tamo de olho em você! A vaga de guitarrista continua aberta...',
+      'Ó, a vaga de guitarrista não vai ficar aberta pra sempre...',
+      'Tô vendo tudo daqui. Mais uma dessa e a gente conversa.',
+    ],
+  },
+]
+const FALAS_FINAL = [
+  'A Cereja Bloom tá sem guitarrista. E você acabou de provar que dá conta.',
+  'Três músicas, zero desculpa. A vaga de guitarrista é sua, se quiser.',
+  'Faltava alguém na guitarra e acabamos de encontrar.',
+  'Chega de tocar sozinho. Vem tocar com a gente.',
 ]
 
 // índice da última música que já dá para jogar (o final vem depois dela)
 const ultimaJogavel = (faixas: FaixaJogo[]) => faixas.findLastIndex((f) => f.musica)
 
-// "chamar um amigo guitarrista": compartilha o jogo com o recado (ou copia, sem a janela)
-async function chamarAmigo(): Promise<'compartilhado' | 'copiado' | 'cancelado'> {
-  const url = `${location.origin}/game`
-  const text = 'A Cereja Bloom tá procurando guitarrista. Zera o Cereja Hero e mostra que é você:'
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: 'Cereja Hero', text, url })
-      return 'compartilhado'
-    } catch {
-      return 'cancelado'
-    }
+// "chamar um amigo guitarrista": copia o link do jogo para a pessoa mandar para o amigo
+async function chamarAmigo() {
+  try {
+    await navigator.clipboard.writeText(`${location.origin}/game`)
+    return true
+  } catch {
+    return false // sem permissão de copiar
   }
-  await navigator.clipboard?.writeText(`${text} ${url}`).catch(() => {})
-  return 'copiado'
 }
 
 // já viu o dialog "me ensina / já sei jogar" (ele só aparece uma vez)
@@ -483,8 +510,67 @@ function MarcaChegando({ animar }: { animar: boolean }) {
 // com um bipe a cada letra. É tudo span para poder ficar dentro do botão da tela de entrada.
 type Integrante = 'baterista' | 'baixista' | 'tecladista' | 'vocalista'
 const TOM: Record<Integrante, number> = { baterista: 0.75, baixista: 0.9, tecladista: 1.1, vocalista: 1.35 }
+// quem está desenhada olhando para a esquerda vira, para olhar para o texto da conversa
+const OLHA_PRA_ESQUERDA: Integrante[] = ['baixista', 'vocalista']
 const LETRA = 45 // ms por letra
 const PAUSA = 280 // ms a mais depois de pontuação
+
+// imagem de pixel ampliada pelo próprio jogo, por um número inteiro de pixels físicos, já no
+// tamanho exato da tela: o navegador mostra 1 para 1 e não tem como borrar (o do iPhone
+// suaviza imagem ampliada mesmo com image-rendering: pixelated)
+function carregarImagem(src: string) {
+  return new Promise<HTMLImageElement>((ok) => {
+    const img = document.createElement('img')
+    img.onload = () => ok(img)
+    img.src = src
+  })
+}
+
+function ampliar(img: HTMLImageElement, k: number, cv = document.createElement('canvas')) {
+  cv.width = img.width * k
+  cv.height = img.height * k
+  const g = cv.getContext('2d')!
+  g.imageSmoothingEnabled = false
+  g.drawImage(img, 0, 0, cv.width, cv.height)
+  return cv
+}
+
+// retrato da caixa de fala: perto de 11% da altura da tela (entre 64 e 96 px)
+function Retrato({ src, virar }: { src: string; virar?: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const cv = ref.current!
+    let img: HTMLImageElement | null = null
+    const desenhar = () => {
+      if (!img) return
+      const dpr = devicePixelRatio || 1
+      const alvo = Math.min(96, Math.max(64, innerHeight * 0.11))
+      const k = Math.max(1, Math.round((alvo * dpr) / img.width))
+      ampliar(img, k, cv)
+      cv.style.width = `${cv.width / dpr}px`
+      cv.style.height = `${cv.height / dpr}px`
+    }
+    carregarImagem(src).then((i) => {
+      img = i
+      desenhar()
+    })
+    addEventListener('resize', desenhar)
+    return () => removeEventListener('resize', desenhar)
+  }, [src])
+  return (
+    <canvas
+      ref={ref}
+      className={virar ? 'jogo__fala-rosto jogo__fala-rosto--virado' : 'jogo__fala-rosto'}
+      aria-hidden="true"
+    />
+  )
+}
+
+// fala com a frase sorteada uma vez, quando a caixa aparece
+function FalaSorteada({ quem, textos, atraso }: { quem: Integrante; textos: string[]; atraso?: number }) {
+  const [texto] = useState(() => textos[Math.floor(Math.random() * textos.length)])
+  return <Fala quem={quem} texto={px(texto)} atraso={atraso} />
+}
 
 function Fala({ quem, texto, atraso = 0.6 }: { quem: Integrante; texto: string; atraso?: number }) {
   const [n, setN] = useState(0)
@@ -505,14 +591,7 @@ function Fala({ quem, texto, atraso = 0.6 }: { quem: Integrante; texto: string; 
 
   return (
     <span className="jogo__fala" style={{ '--atraso': `${atraso}s` } as React.CSSProperties}>
-      <Image
-        className="jogo__fala-rosto"
-        src={`/jogo/abertura/rosto-${quem}.png`}
-        alt=""
-        width={48}
-        height={48}
-        unoptimized
-      />
+      <Retrato src={`/jogo/abertura/rosto-${quem}.png`} virar={OLHA_PRA_ESQUERDA.includes(quem)} />
       <span className="jogo__fala-texto" role="text" aria-label={texto}>
         <span aria-hidden="true">{texto.slice(0, n)}</span>
         {/* o resto já ocupa o lugar, invisível, para a caixa não mudar de tamanho */}
@@ -997,17 +1076,26 @@ export default function JogoRitmo({
     )
   }
 
-  // ladrilho do fundo de flores (64 px) ampliado por um número inteiro de pixels físicos,
-  // perto de 1/7 da altura da tela, para todo pixel dele sair do mesmo tamanho
+  // ladrilho do fundo de flores (64 px) ampliado pelo jogo por um número inteiro de pixels
+  // físicos, perto de 1/7 da altura da tela, e entregue pronto (o navegador mostra 1 para 1)
   useEffect(() => {
     const raiz = raizRef.current
     if (!raiz) return
+    let ladrilho: HTMLImageElement | null = null
+    let feito = 0
     const ajustar = () => {
+      if (!ladrilho) return
       const dpr = devicePixelRatio || 1
-      const k = Math.max(1, Math.round((innerHeight * dpr) / 7 / 64))
-      raiz.style.setProperty('--ladrilho', `${(k * 64) / dpr}px`)
+      const k = Math.max(1, Math.round((innerHeight * dpr) / 7 / ladrilho.width))
+      if (k === feito) return
+      feito = k
+      raiz.style.setProperty('--padrao', `url(${ampliar(ladrilho, k).toDataURL()})`)
+      raiz.style.setProperty('--ladrilho', `${(k * ladrilho.width) / dpr}px`)
     }
-    ajustar()
+    carregarImagem('/jogo/abertura/padrao.png').then((img) => {
+      ladrilho = img
+      ajustar()
+    })
     addEventListener('resize', ajustar)
     return () => removeEventListener('resize', ajustar)
   }, [])
@@ -1084,7 +1172,7 @@ export default function JogoRitmo({
               centro
               itens={[
                 {
-                  rotulo: 'Quero ser um Cereja Hero',
+                  rotulo: 'Jogar',
                   escolher: () => {
                     setChegada(false)
                     setAvisoBloqueio(null)
@@ -1103,6 +1191,13 @@ export default function JogoRitmo({
                   escolher: () => {
                     setChegada(false)
                     abrirTutorial()
+                  },
+                },
+                {
+                  rotulo: px('Créditos'),
+                  escolher: () => {
+                    setChegada(false)
+                    setTela('creditos')
                   },
                 },
                 ...(recrutamento && ler(VAGA_VISTA)
@@ -1134,6 +1229,46 @@ export default function JogoRitmo({
               </a>
             </div>
           </div>
+        </div>
+      )}
+
+      {tela === 'creditos' && (
+        <div className="jogo__tela">
+          <LogoPequeno marca={marca} />
+          <div className="jogo__ficha">
+            <h2 className="jogo__recordes-titulo">{px('Créditos')}</h2>
+            <dl className="jogo__ficha-lista">
+              {CREDITOS.map((c) => (
+                <div key={`${c.funcao}:${c.nome}`} className="jogo__ficha-item">
+                  <dt>{c.funcao}</dt>
+                  <dd>{c.nome}</dd>
+                </div>
+              ))}
+              <div className="jogo__ficha-item">
+                <dt>Imagens dos clipes</dt>
+                {IMAGENS_DOS_CLIPES.map((x) => (
+                  <dd key={x}>{x}</dd>
+                ))}
+              </div>
+            </dl>
+            <p className="jogo__ficha-streaming">
+              {px('Cereja Bloom está disponível em todas as plataformas de streaming')}
+            </p>
+            <div className="jogo__assinatura">
+              <a className="jogo__ficha-site" href="https://cerejabloom.com.br" target="_blank" rel="noopener noreferrer">
+                cerejabloom.com.br
+              </a>
+              <a
+                className="jogo__instagram"
+                href="https://www.instagram.com/cerejabloom"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                @cerejabloom
+              </a>
+            </div>
+          </div>
+          <MenuRetro itens={[{ rotulo: 'Voltar', volta: true, escolher: () => setTela('abertura') }]} />
         </div>
       )}
 
@@ -1444,7 +1579,7 @@ export default function JogoRitmo({
             <br />
             {px('Vem tocar com a gente.')}
           </h2>
-          <Fala quem="vocalista" texto={px('A Cereja Bloom tá sem guitarrista. E você acabou de provar que dá conta.')} />
+          <FalaSorteada quem="vocalista" textos={FALAS_FINAL} />
           <MenuRetro
             centro
             itens={[
@@ -1455,8 +1590,8 @@ export default function JogoRitmo({
               {
                 rotulo: 'Chamar um amigo guitarrista',
                 escolher: async () => {
-                  const r = await chamarAmigo()
-                  setAvisoAmigo(r === 'copiado' ? 'Link copiado! Manda pro teu amigo.' : '')
+                  const copiou = await chamarAmigo()
+                  setAvisoAmigo(copiou ? 'Link copiado. Envie para seu amigo.' : '')
                 },
               },
               vagaDoMenu
@@ -1489,7 +1624,7 @@ export default function JogoRitmo({
               const i = faixas.findIndex((f) => f.musica?.slug === musica.slug)
               const fala = i < ultimaJogavel(faixas) ? FALAS[i] : undefined
               if (!fala) return null
-              return <Fala key={musica.slug} quem={fala.quem} texto={px(fala.texto)} />
+              return <FalaSorteada key={musica.slug} quem={fala.quem} textos={fala.textos} />
             })()}
           {resultado.pontos > 0 && (
             <GravarNome

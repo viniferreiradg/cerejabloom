@@ -9,6 +9,9 @@ O que a gravação define (gosto humano): QUANDO tem nota, em QUAL tecla
 (A S D F G = colunas 1 a 5), acordes e notas longas (tecla segurada).
 O que o script define: a correção do atraso do teclado/som, o encaixe na
 grade e no ataque da guitarra, e as versões Médio e Fácil.
+
+Se existir gravacao-medio.json (ou gravacao-facil.json) na pasta, aquele nível vem dele,
+como foi editado à mão no /game/gravar, em vez de ser simplificado a partir do Difícil.
 """
 import importlib.util
 import json
@@ -38,6 +41,37 @@ def agrupar_toques(toques, juntos=JUNTOS):
         else:
             notas.append({"t": tq["t"], "dur": tq["dur"], "teclas": {tq["tecla"]}})
     return notas
+
+
+def nivel_editado(pasta, nome, n_col):
+    """Nível editado à mão (gravacao-<nome>.json, já nos tempos do mapa), ou None."""
+    caminho = os.path.join(pasta, f"gravacao-{nome}.json")
+    if not os.path.exists(caminho):
+        return None
+    with open(caminho, encoding="utf-8") as fp:
+        toques = json.load(fp)["toques"]
+    return montar_nivel(toques, n_col)
+
+
+def montar_nivel(toques, n_col):
+    """Toques já nos tempos do mapa -> notas do nível: só as colunas que ele tem, acorde de
+    até 2 notas (as das pontas) e nota longa que não passa por cima da próxima na coluna."""
+    saida = []
+    for n in agrupar_toques(toques, 0.005):
+        cols = sorted({min(k, n_col - 1) for k in n["teclas"]})
+        if len(cols) > 2:
+            cols = [cols[0], cols[-1]]
+        dur = n["dur"] if n["dur"] >= LONGA else 0
+        saida += [[round(n["t"], 3), c, round(dur, 3)] for c in cols]
+    ultima = {}
+    for x in saida:
+        ant = ultima.get(x[1])
+        if ant and ant[2] and ant[0] + ant[2] > x[0] - 0.08:
+            ant[2] = round(max(0, x[0] - 0.08 - ant[0]), 3)
+            if ant[2] < LONGA:
+                ant[2] = 0
+        ultima[x[1]] = x
+    return saida
 
 
 def corrigir_atraso(notas, tempos):
@@ -71,8 +105,9 @@ def montar(pasta, guitarra, saida):
     corrigida = bool(grav.get("corrigida"))
     for n in notas:
         if corrigida:
-            # tempos já encaixados (e talvez ajustados à mão no gravador): ficam como estão
-            n["dur"] = n["dur"] if n["dur"] >= LONGA else 0
+            # tempos já encaixados (e talvez ajustados à mão no gravador): ficam como estão.
+            # Em música rápida a menor longa do encaixe (2 dezesseis avos) é menor que LONGA
+            n["dur"] = n["dur"] if n["dur"] >= min(LONGA, passo16 * 2) - 0.001 else 0
             continue
         t = n["t"] + atraso
         g = fase + round((t - fase) / passo16) * passo16
@@ -151,10 +186,10 @@ def montar(pasta, guitarra, saida):
         cols = sorted(n["teclas"])
         dificil += linhas(n, [cols[0], cols[-1]] if len(cols) > 2 else cols)
     # Médio: 4 colunas, notas a pelo menos 3/4 de batida uma da outra, acordes de até 2 notas
-    medio = simplificar(4, batida * 0.75, 2, 0)
+    medio = nivel_editado(pasta, "medio", 4) or simplificar(4, batida * 0.75, 2, 0)
     # Fácil: 3 colunas, notas a pelo menos 1,5 batida uma da outra, uma nota por vez,
     # só longas de uma batida ou mais
-    facil = simplificar(3, batida * 1.5, 1, batida)
+    facil = nivel_editado(pasta, "facil", 3) or simplificar(3, batida * 1.5, 1, batida)
 
     for nome, lista, n_col in (("facil", facil, 3), ("medio", medio, 4), ("dificil", dificil, 5)):
         resultado["niveis"][nome] = {"colunas": n_col, "notas": lista}

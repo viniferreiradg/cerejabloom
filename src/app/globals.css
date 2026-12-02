@@ -905,12 +905,12 @@ p {
 }
 
 /* versão Contra: menus sobre o padrão de flores da abertura, correndo na diagonal.
-   O ladrilho tem 64 pixels, perto de 1/7 da altura da tela; o JogoRitmo acerta --ladrilho
-   para ele ser ampliado por um número inteiro de pixels físicos. A animação anda 2 × 1 pixels
+   O ladrilho tem 64 pixels, perto de 1/7 da altura da tela; o JogoRitmo já entrega ele
+   ampliado (--padrao) por um número inteiro de pixels físicos, no tamanho --ladrilho. A animação anda 2 × 1 pixels
    do ladrilho por passo (64 passos), sem meio pixel */
 .jogo--contra {
   --ladrilho: calc(100dvh / 7);
-  background: url('/jogo/abertura/padrao.png') 0 0 / var(--ladrilho) var(--ladrilho) repeat #1b1430;
+  background: var(--padrao, url('/jogo/abertura/padrao.png')) 0 0 / var(--ladrilho) var(--ladrilho) repeat #1b1430;
   image-rendering: pixelated;
   animation: jogo-padrao 5.33s steps(64) infinite;
 }
@@ -1479,15 +1479,20 @@ p {
 }
 
 .jogo__fala-rosto {
+  /* o tamanho vem do JogoRitmo (Retrato), em pixels físicos inteiros */
+  display: block;
   flex: none;
-  width: clamp(4rem, 11vh, 6rem);
-  height: auto;
-  image-rendering: pixelated;
+  width: 4rem;
+  height: 4rem;
   box-shadow:
     0 -3px 0 0 var(--color-cream),
     0 3px 0 0 var(--color-cream),
     -3px 0 0 0 var(--color-cream),
     3px 0 0 0 var(--color-cream);
+}
+
+.jogo__fala-rosto--virado {
+  transform: scaleX(-1);
 }
 
 .jogo__fala-texto {
@@ -1635,6 +1640,55 @@ p {
     -3px 0 0 0 var(--color-red-dark),
     3px 0 0 0 var(--color-red-dark);
   animation: jogo-cortina 0.4s steps(5, jump-none) 0.5s both;
+}
+
+/* tela de créditos: mesmo quadro dos recordes */
+.jogo__ficha {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.1rem;
+  width: min(100%, 28rem);
+  padding: 1.25rem 1rem;
+  box-shadow:
+    0 -3px 0 0 var(--color-red-dark),
+    0 3px 0 0 var(--color-red-dark),
+    -3px 0 0 0 var(--color-red-dark),
+    3px 0 0 0 var(--color-red-dark);
+  animation: jogo-cortina 0.4s steps(5, jump-none) 0.3s both;
+}
+
+.jogo--contra .jogo__ficha {
+  background: #1b1430;
+}
+
+.jogo__ficha-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  margin: 0;
+}
+
+.jogo__ficha-item dt {
+  font-size: 0.75em;
+  color: var(--color-rose);
+}
+
+.jogo__ficha-item dd {
+  margin: 0;
+  color: var(--color-cream);
+}
+
+.jogo__ficha-streaming {
+  max-width: 26ch;
+  margin: 0;
+  font-size: 0.75em;
+  color: var(--color-mustard);
+  text-wrap: balance;
+}
+
+.jogo__ficha-site {
+  color: var(--color-cream);
 }
 
 .jogo__recordes-titulo {
