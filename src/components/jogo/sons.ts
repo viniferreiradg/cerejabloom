@@ -189,6 +189,24 @@ export function musicaMenu(ligar: boolean, atraso = 0) {
   }
 }
 
+// ---------- fala dos integrantes ----------
+// o "bipe" de cada letra das caixas de diálogo dos RPGs japoneses antigos; cada integrante
+// tem o seu tom (tom = multiplicador da frequência)
+export function somLetra(tom = 1) {
+  const c = obterCtx()
+  if (!c || c.state !== 'running') return
+  const t = c.currentTime + 0.005
+  const o = c.createOscillator()
+  const g = c.createGain()
+  o.type = 'square'
+  o.frequency.setValueAtTime(440 * tom, t)
+  g.gain.setValueAtTime(0.05, t)
+  g.gain.setValueAtTime(0, t + 0.03)
+  o.connect(g).connect(c.destination)
+  o.start(t)
+  o.stop(t + 0.04)
+}
+
 // ---------- efeitos da abertura (homenagem a Contra: Hard Corps) ----------
 
 function ruido(c: AudioContext, dur: number, granulado = 1) {

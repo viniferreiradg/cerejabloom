@@ -3,13 +3,16 @@
 // Abertura em homenagem à de Contra: Hard Corps (Mega Drive, 1994): os quatro integrantes
 // cruzam a tela um de cada vez com rastro azul, a tela estoura em branco e a marca entra
 // distorcida em faixas (o "line scroll" do Mega Drive) sobre um fundo que corre.
-// Tudo desenhado numa tela de 224 linhas, ampliada sem suavizar.
+// Tudo desenhado numa tela de 224 linhas, ampliada sem suavizar e sempre por um número inteiro
+// de pixels físicos, para todo pixel do desenho sair do mesmo tamanho. Com a tela em pé
+// (celular) usa os desenhos em dobro (-hd), com mais detalhe, numa tela de 448 linhas.
 
 import { useEffect, useRef } from 'react'
 import { prepararRasante, somClarao, somImpacto, somRasante } from './sons'
 
 const ALTURA = 224 // linhas da tela, como no Mega Drive
 const LARGURA_MIN = 170 // largura mínima da tela, em pixels, para caber o integrante mais largo (122)
+const HD = 2 // os desenhos -hd têm o dobro de pixels
 
 // [x, y] em fração da tela; de onde vem e onde para, como na abertura original
 type Entrada = {
@@ -99,28 +102,47 @@ export default function AberturaContra({ onFim }: { onFim: () => void }) {
     prepararRasante()
     cv.addEventListener('pointerdown', pular)
 
-    Promise.all([...ENTRADAS.map((e) => carregar(e.img)), carregar('/jogo/titulo/logo-hero.png')]).then((imgs) => {
+    Promise.all([
+      ...ENTRADAS.map((e) => carregar(e.img)),
+      ...ENTRADAS.map((e) => carregar(e.img.replace('.png', '-hd.png'))),
+      carregar('/jogo/titulo/logo-hero.png'),
+    ]).then((imgs) => {
       if (!vivo) return
       const logo = imgs.pop()!
-      const sprites = imgs.map((img) => ({ img, azul: silhueta(img) }))
+      const todos = imgs.map((img) => ({ img, azul: silhueta(img) }))
+      const normal = todos.slice(0, ENTRADAS.length)
+      const hd = todos.slice(ENTRADAS.length)
+      // a tela pequena onde os integrantes são desenhados, depois ampliada para o canvas
+      const baixa = document.createElement('canvas')
+      const gb = baixa.getContext('2d')!
       const ini = performance.now()
 
       const quadro = () => {
         raf = requestAnimationFrame(quadro)
         const r = cv.getBoundingClientRect()
+        const dpr = devicePixelRatio || 1
+        const CW = Math.round(r.width * dpr)
+        const CH = Math.round(r.height * dpr)
         // 224 linhas, como no Mega Drive; com a tela em pé (celular) a largura mandaria pouco
         // pixel na horizontal e os integrantes ficariam cortados, então ali a escala vem da
         // largura (pelo menos LARGURA_MIN pixels) e sobram mais linhas na vertical
         const escala = Math.max(1, Math.min(r.height / ALTURA, r.width / LARGURA_MIN))
-        const W = Math.round(r.width / escala)
-        const H = Math.round(r.height / escala)
+        // em pé, desenhos em dobro; a ampliação é inteira, em pixels físicos
+        const f = r.height > r.width ? HD : 1
+        const sprites = f === HD ? hd : normal
+        const k = Math.max(1, Math.floor(Math.min(CH / (ALTURA * f), CW / (LARGURA_MIN * f))))
+        const W = Math.ceil(CW / k)
+        const H = Math.ceil(CH / k)
         const t = (performance.now() - ini) / 1000
         if (t > FIM) return terminar()
-        if (t < LOGO && (cv.width !== W || cv.height !== H)) {
-          cv.width = W
-          cv.height = H
+        if (cv.width !== CW || cv.height !== CH) {
+          cv.width = CW
+          cv.height = CH
         }
-        g.imageSmoothingEnabled = false
+        if (t < LOGO && (baixa.width !== W || baixa.height !== H)) {
+          baixa.width = W
+          baixa.height = H
+        }
         const tocar = (chave: string, som: () => void) => {
           if (!tocados.has(chave)) {
             tocados.add(chave)
@@ -134,8 +156,8 @@ export default function AberturaContra({ onFim }: { onFim: () => void }) {
           const branco = Math.min(1, Math.max(0, (t - CLARAO) / 0.5))
           const nivel = Math.round(branco * 6) / 6 // em degraus
           const v = Math.round(nivel * 230)
-          g.fillStyle = `rgb(${v},${v},${v})`
-          g.fillRect(0, 0, W, H)
+          gb.fillStyle = `rgb(${v},${v},${v})`
+          gb.fillRect(0, 0, W, H)
           if (t > CLARAO) tocar('clarao', somClarao)
 
           ENTRADAS.forEach((e, i) => {
@@ -158,29 +180,31 @@ export default function AberturaContra({ onFim }: { onFim: () => void }) {
             const sumindo = Math.min(1, Math.max(0, (passou - ENTRA - PARADO) / SOME))
             const alfa = i === 3 ? 1 - branco : 1 - sumindo
             const desenhar = (fonte: CanvasImageSource, x: number, y: number) => {
-              g.save()
+              gb.save()
               if (e.virar) {
-                g.translate(Math.round(x) + img.width, Math.round(y))
-                g.scale(-1, 1)
-                g.drawImage(fonte, 0, 0)
+                gb.translate(Math.round(x) + img.width, Math.round(y))
+                gb.scale(-1, 1)
+                gb.drawImage(fonte, 0, 0)
               } else {
-                g.drawImage(fonte, Math.round(x), Math.round(y))
+                gb.drawImage(fonte, Math.round(x), Math.round(y))
               }
-              g.restore()
+              gb.restore()
             }
             // rastro: cópias azuis nas posições de um instante atrás
-            for (let k = RASTRO; k >= 1; k--) {
-              const tt = passou - k * 0.045
+            for (let c = RASTRO; c >= 1; c--) {
+              const tt = passou - c * 0.045
               if (tt < 0) continue
               const [x, y] = pos(tt)
-              g.globalAlpha = Math.round(alfa * (1 - k / (RASTRO + 1)) * 4) / 4
+              gb.globalAlpha = Math.round(alfa * (1 - c / (RASTRO + 1)) * 4) / 4
               desenhar(azul, x, y)
             }
             const [x, y] = pos(passou)
-            g.globalAlpha = Math.round(alfa * 4) / 4
+            gb.globalAlpha = Math.round(alfa * 4) / 4
             desenhar(img, x, y)
-            g.globalAlpha = 1
+            gb.globalAlpha = 1
           })
+          g.imageSmoothingEnabled = false
+          g.drawImage(baixa, 0, 0, W * k, H * k)
           return
         }
 
@@ -189,14 +213,7 @@ export default function AberturaContra({ onFim }: { onFim: () => void }) {
         // que aparece pelo canvas transparente), para a troca para o menu não ser vista.
         tocar('logo', somImpacto)
         const tl = t - LOGO
-        const dpr = devicePixelRatio || 1
-        const CW = Math.round(r.width * dpr)
-        const CH = Math.round(r.height * dpr)
-        if (cv.width !== CW || cv.height !== CH) {
-          cv.width = CW
-          cv.height = CH
-          cv.style.background = 'transparent'
-        }
+        cv.style.background = 'transparent'
         g.imageSmoothingEnabled = false
         g.clearRect(0, 0, CW, CH)
         const m = marcaDaAbertura(r.width, r.height, logo.width / logo.height)

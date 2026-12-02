@@ -905,7 +905,9 @@ p {
 }
 
 /* versão Contra: menus sobre o padrão de flores da abertura, correndo na diagonal.
-   O ladrilho tem 32 das 224 linhas da tela, como no canvas da abertura */
+   O ladrilho tem 64 pixels, perto de 1/7 da altura da tela; o JogoRitmo acerta --ladrilho
+   para ele ser ampliado por um número inteiro de pixels físicos. A animação anda 2 × 1 pixels
+   do ladrilho por passo (64 passos), sem meio pixel */
 .jogo--contra {
   --ladrilho: calc(100dvh / 7);
   background: url('/jogo/abertura/padrao.png') 0 0 / var(--ladrilho) var(--ladrilho) repeat #1b1430;
@@ -1455,6 +1457,96 @@ p {
   font-size: 0.55em;
   color: var(--color-mustard);
   animation: jogo-piscar 0.8s steps(1) infinite;
+}
+
+/* ---------- recrutamento (/game2): a banda procurando guitarrista ---------- */
+
+/* fala de um integrante no resultado: caixa de diálogo de RPG antigo, com o retrato */
+.jogo__fala {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: min(34rem, 100%);
+  padding: 0.9rem;
+  text-align: left;
+  background: var(--color-black);
+  box-shadow:
+    0 -4px 0 0 var(--color-cream),
+    0 4px 0 0 var(--color-cream),
+    -4px 0 0 0 var(--color-cream),
+    4px 0 0 0 var(--color-cream);
+  animation: jogo-cortina 0.3s steps(4, jump-none) var(--atraso, 0.6s) both;
+}
+
+.jogo__fala-rosto {
+  flex: none;
+  width: clamp(4rem, 11vh, 6rem);
+  height: auto;
+  image-rendering: pixelated;
+  box-shadow:
+    0 -3px 0 0 var(--color-cream),
+    0 3px 0 0 var(--color-cream),
+    -3px 0 0 0 var(--color-cream),
+    3px 0 0 0 var(--color-cream);
+}
+
+.jogo__fala-texto {
+  margin: 0;
+  font-size: 0.85em;
+  line-height: 1.7;
+  color: var(--color-cream);
+}
+
+.jogo__fala-resto {
+  visibility: hidden;
+}
+
+.jogo__aparte {
+  color: var(--color-rose);
+}
+
+/* final: a banda com o lugar do guitarrista vazio */
+.jogo__vaga-banda {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: clamp(0.25rem, 1.5vw, 1rem);
+}
+
+.jogo__vaga-banda img {
+  width: auto;
+  height: clamp(5rem, 18vh, 10rem);
+  image-rendering: pixelated;
+}
+
+.jogo__vaga-vazio {
+  position: relative;
+  display: flex;
+}
+
+/* silhueta clara de alguém com o instrumento, olhando para a banda */
+.jogo__vaga-banda .jogo__vaga-sombra {
+  filter: brightness(0) invert(1);
+  opacity: 0.16;
+  transform: scaleX(-1);
+}
+
+.jogo__vaga-interrogacao {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: clamp(2rem, 7vh, 3.5rem);
+  color: var(--color-mustard);
+  animation: jogo-piscar 1s steps(1) infinite;
+}
+
+.jogo__vaga .jogo__titulo {
+  margin-bottom: 0;
+}
+
+.jogo__vaga .jogo__dica {
+  max-width: 36ch;
 }
 
 /* aviso de música aberta ao zerar a anterior */

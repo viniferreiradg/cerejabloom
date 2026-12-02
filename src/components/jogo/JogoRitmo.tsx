@@ -9,7 +9,7 @@ import AberturaContra, { marcaDaAbertura } from './AberturaContra'
 import ClipeFundo from './ClipeFundo'
 import { assinarEntrada, modoEntrada, vigiarEntrada, type ModoEntrada } from './entrada'
 import { compartilhar, gerarCard, type DadosCard } from './compartilhar'
-import { musicaMenu, tocarSom, tocarVinheta } from './sons'
+import { musicaMenu, somLetra, tocarSom, tocarVinheta } from './sons'
 import {
   MotorJogo,
   NOMES_CONTROLE,
@@ -46,6 +46,7 @@ type Tela =
   | 'treinoFim'
   | 'jogando'
   | 'fim'
+  | 'vaga'
 
 // telas em que a pista está rodando (música dos menus desligada, controle nas colunas)
 const EM_PARTIDA: Tela[] = ['jogando', 'treino']
@@ -70,6 +71,36 @@ function liberada(faixas: FaixaJogo[], i: number) {
   if (i === 0 || abrirTudo()) return true
   const anterior = faixas[i - 1].musica
   return !!anterior && !!ler(zerou(anterior.slug))
+}
+
+// ---------- recrutamento: a banda procurando guitarrista ----------
+// A cada música zerada um integrante fala, cada vez mais sério; depois da última música
+// jogável vem o final, com o convite. O final aparece sozinho uma vez e depois fica no menu.
+const VAGA_VISTA = 'jogo:vaga-vista'
+const INSTAGRAM_DIRECT = 'https://ig.me/m/cerejabloom'
+// quem fala depois de cada música zerada (a entrada é do baterista e o final, da vocalista)
+const FALAS: { quem: Integrante; texto: string }[] = [
+  { quem: 'baixista', texto: 'Peraí... você toca guitarra de verdade?' },
+  { quem: 'tecladista', texto: 'Tamo de olho em você. A vaga de guitarra tá aberta faz tempo...' },
+]
+
+// índice da última música que já dá para jogar (o final vem depois dela)
+const ultimaJogavel = (faixas: FaixaJogo[]) => faixas.findLastIndex((f) => f.musica)
+
+// "chamar um amigo guitarrista": compartilha o jogo com o recado (ou copia, sem a janela)
+async function chamarAmigo(): Promise<'compartilhado' | 'copiado' | 'cancelado'> {
+  const url = `${location.origin}/game`
+  const text = 'A Cereja Bloom tá procurando guitarrista. Zera o Cereja Hero e mostra que é você:'
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Cereja Hero', text, url })
+      return 'compartilhado'
+    } catch {
+      return 'cancelado'
+    }
+  }
+  await navigator.clipboard?.writeText(`${text} ${url}`).catch(() => {})
+  return 'copiado'
 }
 
 // já viu o dialog "me ensina / já sei jogar" (ele só aparece uma vez)
@@ -448,6 +479,51 @@ function MarcaChegando({ animar }: { animar: boolean }) {
   )
 }
 
+// caixa de diálogo de RPG antigo: retrato do integrante e o texto saindo letra por letra,
+// com um bipe a cada letra. É tudo span para poder ficar dentro do botão da tela de entrada.
+type Integrante = 'baterista' | 'baixista' | 'tecladista' | 'vocalista'
+const TOM: Record<Integrante, number> = { baterista: 0.75, baixista: 0.9, tecladista: 1.1, vocalista: 1.35 }
+const LETRA = 45 // ms por letra
+const PAUSA = 280 // ms a mais depois de pontuação
+
+function Fala({ quem, texto, atraso = 0.6 }: { quem: Integrante; texto: string; atraso?: number }) {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    let id: ReturnType<typeof setTimeout>
+    let i = 0
+    const proxima = () => {
+      i++
+      setN(i)
+      const letra = texto[i - 1]
+      if (letra.trim()) somLetra(TOM[quem])
+      if (i < texto.length) id = setTimeout(proxima, LETRA + ('.,?!'.includes(letra) ? PAUSA : 0))
+    }
+    // começa a escrever depois que a caixa termina de abrir
+    id = setTimeout(proxima, (atraso + 0.3) * 1000)
+    return () => clearTimeout(id)
+  }, [quem, texto, atraso])
+
+  return (
+    <span className="jogo__fala" style={{ '--atraso': `${atraso}s` } as React.CSSProperties}>
+      <Image
+        className="jogo__fala-rosto"
+        src={`/jogo/abertura/rosto-${quem}.png`}
+        alt=""
+        width={48}
+        height={48}
+        unoptimized
+      />
+      <span className="jogo__fala-texto" role="text" aria-label={texto}>
+        <span aria-hidden="true">{texto.slice(0, n)}</span>
+        {/* o resto já ocupa o lugar, invisível, para a caixa não mudar de tamanho */}
+        <span className="jogo__fala-resto" aria-hidden="true">
+          {texto.slice(n)}
+        </span>
+      </span>
+    </span>
+  )
+}
+
 function LogoPequeno({ marca }: { marca: Marca }) {
   return (
     <div className="jogo__logo jogo__logo--sm">
@@ -635,11 +711,14 @@ export default function JogoRitmo({
   faixas,
   placarInicial,
   abertura = 'padrao',
+  recrutamento = false,
 }: {
   faixas: FaixaJogo[]
   placarInicial: Placar
   // 'contra': abertura em homenagem a Contra: Hard Corps antes da tela de entrada
   abertura?: 'padrao' | 'contra'
+  // a banda chama quem zera as músicas para ser o guitarrista (teste em /game2)
+  recrutamento?: boolean
 }) {
   const router = useRouter()
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -658,6 +737,8 @@ export default function JogoRitmo({
   const [resultado, setResultado] = useState<Resultado | null>(null)
   const [novoRecorde, setNovoRecorde] = useState(false)
   const [desbloqueou, setDesbloqueou] = useState<string | null>(null) // música aberta por esta partida
+  const [vagaDoMenu, setVagaDoMenu] = useState(false) // final aberto pelo menu (sem pontuação para ver)
+  const [avisoAmigo, setAvisoAmigo] = useState('') // "link copiado" na tela da vaga
   const usouCodigo = useRef(false) // partida encerrada pelo código secreto: mostra o desbloqueio de novo
   const [placar, setPlacar] = useState(placarInicial)
   const [nomeJogador, setNomeJogador] = useState('')
@@ -725,6 +806,9 @@ export default function JogoRitmo({
       const fechada = proxima && !liberada(faixas, i + 1)
       if (!ler(zerou(musica.slug))) gravar(zerou(musica.slug), '1')
       const abriu = (fechada || usouCodigo.current) && liberada(faixas, i + 1)
+      // recrutamento: zerou a última música jogável -> o final com o convite (uma vez, ou
+      // sempre que usar o código secreto, para testar)
+      const final = recrutamento && i === ultimaJogavel(faixas) && (!ler(VAGA_VISTA) || usouCodigo.current)
       usouCodigo.current = false
       setDesbloqueou(abriu ? proxima.titulo : null)
       if (abriu) tocarSom('escolher')
@@ -732,9 +816,12 @@ export default function JogoRitmo({
       setNomeJogador('')
       setAvisoEnvio('')
       setDialogo(false)
-      setTela('fim')
+      setAvisoAmigo('')
+      if (final) gravar(VAGA_VISTA, '1')
+      setVagaDoMenu(false)
+      setTela(final ? 'vaga' : 'fim')
     }
-  }, [musica, nivel, faixas])
+  }, [musica, nivel, faixas, recrutamento])
 
   const jogar = (n: Nivel = nivel) => {
     if (!pronto) return
@@ -910,6 +997,21 @@ export default function JogoRitmo({
     )
   }
 
+  // ladrilho do fundo de flores (64 px) ampliado por um número inteiro de pixels físicos,
+  // perto de 1/7 da altura da tela, para todo pixel dele sair do mesmo tamanho
+  useEffect(() => {
+    const raiz = raizRef.current
+    if (!raiz) return
+    const ajustar = () => {
+      const dpr = devicePixelRatio || 1
+      const k = Math.max(1, Math.round((innerHeight * dpr) / 7 / 64))
+      raiz.style.setProperty('--ladrilho', `${(k * 64) / dpr}px`)
+    }
+    ajustar()
+    addEventListener('resize', ajustar)
+    return () => removeEventListener('resize', ajustar)
+  }, [])
+
   const mudarAjuste = (d: -1 | 1) => setAjuste(Math.max(-250, Math.min(250, ajuste + d * 10)))
 
   const inicialNivel = NIVEIS.findIndex((x) => x.id === nivel)
@@ -951,9 +1053,12 @@ export default function JogoRitmo({
 
       {tela === 'inicio' && (
         <button type="button" className="jogo__tela jogo__comecar" onClick={comecar}>
-          {abertura === 'contra' && (
-            <span className="jogo__desafio">{px('Você aceita o desafio de se tornar um Cereja Hero?')}</span>
-          )}
+          {abertura === 'contra' &&
+            (recrutamento ? (
+              <Fala quem="baterista" texto={px('Você aceita o desafio de se tornar um Cereja Hero?')} atraso={0.2} />
+            ) : (
+              <span className="jogo__desafio">{px('Você aceita o desafio de se tornar um Cereja Hero?')}</span>
+            ))}
           <span className="jogo__piscar">{entrada === 'toque' ? 'Toque na tela' : 'Aperte qualquer tecla'}</span>
         </button>
       )}
@@ -1000,6 +1105,19 @@ export default function JogoRitmo({
                     abrirTutorial()
                   },
                 },
+                ...(recrutamento && ler(VAGA_VISTA)
+                  ? [
+                      {
+                        rotulo: 'Vaga aberta',
+                        escolher: () => {
+                          setChegada(false)
+                          setAvisoAmigo('')
+                          setVagaDoMenu(true)
+                          setTela('vaga')
+                        },
+                      },
+                    ]
+                  : []),
               ]}
             />
             <div className="jogo__assinatura">
@@ -1237,7 +1355,10 @@ export default function JogoRitmo({
         <div className="jogo__tela">
           <LogoPequeno marca={marca} />
           <h2 className="jogo__titulo">Pronto!</h2>
-          <p className="jogo__dica">{px('Se errar, a guitarra some. Acerte que ela volta.')}</p>
+          <p className="jogo__dica">
+            {px('Se errar, a guitarra some. Acerte que ela volta.')}
+            {recrutamento && <span className="jogo__aparte">{px(' (Na banda ela já sumiu.)')}</span>}
+          </p>
           <p className="jogo__dica">{px('Acertos seguidos aumentam o multiplicador de pontos.')}</p>
           <MenuRetro
             itens={[
@@ -1296,6 +1417,57 @@ export default function JogoRitmo({
         </div>
       )}
 
+      {tela === 'vaga' && (
+        <div className="jogo__tela jogo__vaga">
+          {/* a banda com o lugar do guitarrista vazio */}
+          <div className="jogo__vaga-banda" aria-hidden="true">
+            {['baixista', 'baterista', 'vazio', 'tecladista', 'vocalista'].map((quem) =>
+              quem === 'vazio' ? (
+                <span key={quem} className="jogo__vaga-vazio">
+                  <Image
+                    className="jogo__vaga-sombra"
+                    src="/jogo/abertura/baixista.png"
+                    alt=""
+                    width={122}
+                    height={140}
+                    unoptimized
+                  />
+                  <span className="jogo__vaga-interrogacao">?</span>
+                </span>
+              ) : (
+                <Image key={quem} src={`/jogo/abertura/${quem}.png`} alt="" width={61} height={140} unoptimized />
+              ),
+            )}
+          </div>
+          <h2 className="jogo__titulo">
+            {px('Sério.')}
+            <br />
+            {px('Vem tocar com a gente.')}
+          </h2>
+          <Fala quem="vocalista" texto={px('A Cereja Bloom tá sem guitarrista. E você acabou de provar que dá conta.')} />
+          <MenuRetro
+            centro
+            itens={[
+              {
+                rotulo: px('Quero tocar com vocês'),
+                escolher: () => window.open(INSTAGRAM_DIRECT, '_blank', 'noopener'),
+              },
+              {
+                rotulo: 'Chamar um amigo guitarrista',
+                escolher: async () => {
+                  const r = await chamarAmigo()
+                  setAvisoAmigo(r === 'copiado' ? 'Link copiado! Manda pro teu amigo.' : '')
+                },
+              },
+              vagaDoMenu
+                ? { rotulo: 'Voltar', volta: true, escolher: () => setTela('abertura') }
+                : { rotulo: px('Ver minha pontuação'), escolher: () => setTela('fim') },
+            ]}
+          />
+          {avisoAmigo && <p className="jogo__dica jogo__aviso">{px(avisoAmigo)}</p>}
+        </div>
+      )}
+
       {tela === 'fim' && resultado && musica && (
         <div className="jogo__tela">
           <LogoPequeno marca={marca} />
@@ -1311,6 +1483,14 @@ export default function JogoRitmo({
             </p>
           </div>
           {desbloqueou && <p className="jogo__desbloqueio">{px(`${desbloqueou} desbloqueada!`)}</p>}
+          {recrutamento &&
+            (() => {
+              // um integrante fala depois de cada música zerada antes da última
+              const i = faixas.findIndex((f) => f.musica?.slug === musica.slug)
+              const fala = i < ultimaJogavel(faixas) ? FALAS[i] : undefined
+              if (!fala) return null
+              return <Fala key={musica.slug} quem={fala.quem} texto={px(fala.texto)} />
+            })()}
           {resultado.pontos > 0 && (
             <GravarNome
               key={`${musica.slug}:${nivel}:${resultado.pontos}`}
