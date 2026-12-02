@@ -9,7 +9,7 @@ import AberturaContra, { marcaDaAbertura } from './AberturaContra'
 import Invasao from './Invasao'
 import ClipeFundo from './ClipeFundo'
 import { assinarEntrada, modoEntrada, vigiarEntrada, type ModoEntrada } from './entrada'
-import { compartilhar, gerarCard, type DadosCard } from './compartilhar'
+import { compartilhar, copiarLink, gerarCard, noCelular, type DadosCard } from './compartilhar'
 import { musicaMenu, somLetra, tocarSom, tocarVinheta } from './sons'
 import {
   carregarPng,
@@ -890,7 +890,7 @@ export default function JogoRitmo({
   // e logo começa a "invasão" por cima dela ('ativa')
   const [invasao, setInvasao] = useState<'nao' | 'esperando' | 'ativa'>('nao')
   const [avisoAmigo, setAvisoAmigo] = useState('') // "link copiado" na tela da vaga
-  const usouCodigo = useRef(false) // partida encerrada pelo código secreto: mostra o desbloqueio de novo
+  const [primeiraZerada, setPrimeiraZerada] = useState(false) // zerou esta música agora, pela 1ª vez
   const [placar, setPlacar] = useState(placarInicial)
   const [nomeJogador, setNomeJogador] = useState('')
   const [avisoEnvio, setAvisoEnvio] = useState('')
@@ -969,12 +969,12 @@ export default function JogoRitmo({
       const i = faixas.findIndex((f) => f.musica?.slug === musica.slug)
       const proxima = faixas[i + 1]
       const fechada = proxima && !liberada(faixas, i + 1)
-      if (!ler(zerou(musica.slug))) gravar(zerou(musica.slug), '1')
-      const abriu = (fechada || usouCodigo.current) && liberada(faixas, i + 1)
-      // recrutamento: zerou a última música jogável -> o final com o convite (uma vez, ou
-      // sempre que usar o código secreto, para testar)
-      const final = recrutamento && i === ultimaJogavel(faixas) && (!ler(VAGA_VISTA) || usouCodigo.current)
-      usouCodigo.current = false
+      const primeiraVez = !ler(zerou(musica.slug))
+      if (primeiraVez) gravar(zerou(musica.slug), '1')
+      const abriu = fechada && liberada(faixas, i + 1)
+      // recrutamento: zerou a última música jogável -> o final com o convite (uma vez só)
+      const final = recrutamento && i === ultimaJogavel(faixas) && !ler(VAGA_VISTA)
+      setPrimeiraZerada(primeiraVez)
       setDesbloqueou(abriu ? proxima.titulo : null)
       if (abriu) tocarSom('escolher')
       setResultado(r)
@@ -1078,7 +1078,6 @@ export default function JogoRitmo({
       if (e.key.length !== 1) return
       digitado = (digitado + e.key.toLowerCase()).slice(-6)
       if (digitado === 'cereja') {
-        usouCodigo.current = true
         motorRef.current?.pularParaOFim()
       }
     }
@@ -1163,6 +1162,14 @@ export default function JogoRitmo({
   const enviarCard = async () => {
     if (!dadosCard) return
     setAvisoEnvio('')
+    if (!noCelular()) {
+      const copiou = await copiarLink(dadosCard).then(
+        () => true,
+        () => false,
+      )
+      setAvisoEnvio(copiou ? 'Link copiado!' : 'Não deu para copiar o link')
+      return
+    }
     const pronto = cardRef.current?.chave === chaveCard ? cardRef.current.blob : null
     const r = await (pronto ? Promise.resolve(pronto) : gerarCard(dadosCard, raizRef.current!))
       .then((blob) => compartilhar(dadosCard, blob))
@@ -1693,8 +1700,9 @@ export default function JogoRitmo({
           </div>
           {desbloqueou && <p className="jogo__desbloqueio">{px(`${desbloqueou} desbloqueada!`)}</p>}
           {recrutamento &&
+            primeiraZerada &&
             (() => {
-              // um integrante fala depois de cada música zerada antes da última
+              // um integrante fala na primeira vez que cada música é zerada, antes da última
               const i = faixas.findIndex((f) => f.musica?.slug === musica.slug)
               const textos = i < ultimaJogavel(faixas) ? FALAS[i] : undefined
               if (!textos) return null
@@ -1779,7 +1787,7 @@ export default function JogoRitmo({
                   <img className="jogo__previa" src={previa} alt="Card com a sua pontuação" />
                 )}
                 <button type="button" className="jogo__destaque" onClick={enviarCard} autoFocus>
-                  Compartilhar
+                  {noCelular() ? 'Compartilhar' : 'Copiar link'}
                 </button>
                 {avisoEnvio && (
                   <p key={avisoEnvio} className="jogo__dica jogo__muda">

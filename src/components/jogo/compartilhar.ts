@@ -1,7 +1,7 @@
 // Card de pontuação para compartilhar (formato de story, 1080×1920) e o envio:
 // no celular abre a janela de compartilhar do sistema (WhatsApp, Instagram...);
-// no computador baixa a imagem. O link sempre vai copiado, para colar no adesivo de
-// Link do story do Instagram.
+// no computador só copia o link. No celular o link também vai copiado, para colar no
+// adesivo de Link do story do Instagram.
 
 import { FAIXAS } from '@/lib/jogo/faixas'
 import { carregarPng, semAcento } from './motor'
@@ -98,6 +98,14 @@ export async function gerarCard(d: DadosCard, base: Element): Promise<Blob> {
   return new Promise((ok, erro) => c.toBlob((b) => (b ? ok(b) : erro(new Error('sem imagem'))), 'image/png'))
 }
 
+// celular ou tablet (o dedo é o jeito principal de apontar)
+export const noCelular = () => matchMedia('(pointer: coarse)').matches
+
+// computador: copia o link da pontuação (falha se o navegador não deixar copiar)
+export function copiarLink(d: DadosCard) {
+  return navigator.clipboard.writeText(linkDoCard(d))
+}
+
 export type ResultadoEnvio = 'compartilhado' | 'baixado' | 'cancelado'
 
 // `card`: imagem já gerada (o iPhone só abre a janela de compartilhar se ela for
@@ -116,7 +124,7 @@ export async function compartilhar(d: DadosCard, card: Blob): Promise<ResultadoE
       if ((e as Error).name === 'AbortError') return 'cancelado'
     }
   }
-  // computador (ou navegador sem compartilhar arquivo): baixa a imagem
+  // navegador sem compartilhar arquivo: baixa a imagem
   const a = document.createElement('a')
   a.href = URL.createObjectURL(card)
   a.download = 'cereja-hero.png'
