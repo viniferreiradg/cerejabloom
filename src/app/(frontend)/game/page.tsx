@@ -92,7 +92,7 @@ export default async function JogoPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(dadosEstruturados).replace(/</g, '\\u003c') }}
       />
-      <JogoRitmo faixas={FAIXAS} placarInicial={placar} abertura="contra" />
+      <JogoRitmo faixas={FAIXAS} placarInicial={placar} abertura="contra" recrutamento />
     </div>
   )
 }
