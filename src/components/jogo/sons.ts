@@ -267,6 +267,27 @@ export function somClarao() {
   r.start(t)
 }
 
+// final do recrutamento: a tela "invadida" chiando e estalando, em rajadas
+export function somFalha(dur: number) {
+  const c = obterCtx()
+  if (!c) return
+  const t0 = c.currentTime
+  let t = t0
+  while (t < t0 + dur) {
+    const rajada = 0.04 + Math.random() * 0.14
+    const r = ruido(c, rajada, 2 + Math.floor(Math.random() * 12))
+    const f = c.createBiquadFilter()
+    f.type = 'bandpass'
+    f.frequency.value = 400 + Math.random() * 4000
+    const g = c.createGain()
+    g.gain.setValueAtTime(0.12 + Math.random() * 0.15, t)
+    g.gain.setValueAtTime(0, t + rajada)
+    r.connect(f).connect(g).connect(c.destination)
+    r.start(t)
+    t += rajada + Math.random() * 0.08
+  }
+}
+
 // a marca chegando: estrondo grave e um chiado de interferência que vai acalmando
 export function somImpacto() {
   const c = obterCtx()

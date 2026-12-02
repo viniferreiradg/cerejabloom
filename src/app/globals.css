@@ -1510,48 +1510,228 @@ p {
   color: var(--color-rose);
 }
 
-/* final: a banda com o lugar do guitarrista vazio */
-.jogo__vaga-banda {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: clamp(0.25rem, 1.5vw, 1rem);
+/* ---------- final do recrutamento: a "invasão" ---------- */
+
+/* a pontuação falhando: treme, troca de cor e se parte em faixas */
+.jogo__tela--invadida {
+  animation: jogo-invadida 1.6s steps(1) both;
 }
 
-.jogo__vaga-banda img {
-  width: auto;
-  height: clamp(5rem, 18vh, 10rem);
-  image-rendering: pixelated;
+@keyframes jogo-invadida {
+  0% { transform: none; filter: none; clip-path: none; }
+  8% { transform: translateX(-6px); filter: hue-rotate(90deg) saturate(3); clip-path: inset(10% 0 60% 0); }
+  14% { transform: translateX(8px) skewX(-6deg); filter: invert(1); clip-path: none; }
+  22% { transform: translate(-3px, 4px); filter: contrast(3) hue-rotate(-60deg); clip-path: inset(40% 0 20% 0); }
+  30% { transform: none; filter: none; clip-path: none; }
+  38% { transform: translateX(12px); filter: saturate(6) hue-rotate(180deg); clip-path: inset(0 0 75% 0); }
+  46% { transform: translateX(-10px) skewX(8deg); filter: invert(1) contrast(2); clip-path: inset(55% 0 5% 0); }
+  54% { transform: translateY(-6px); filter: grayscale(1) contrast(4); clip-path: none; }
+  62% { transform: translateX(16px); filter: hue-rotate(270deg) saturate(5); clip-path: inset(20% 0 45% 0); }
+  70% { transform: translateX(-18px) skewX(-12deg); filter: invert(1); clip-path: inset(65% 0 0 0); }
+  78% { transform: scale(1.04); filter: contrast(6) brightness(1.6); clip-path: inset(30% 0 30% 0); }
+  86% { transform: translateX(22px); filter: hue-rotate(120deg) saturate(8); clip-path: inset(48% 0 48% 0); }
+  94%, 100% { opacity: 0; }
 }
 
-.jogo__vaga-vazio {
-  position: relative;
-  display: flex;
-}
-
-/* silhueta clara de alguém com o instrumento, olhando para a banda */
-.jogo__vaga-banda .jogo__vaga-sombra {
-  filter: brightness(0) invert(1);
-  opacity: 0.16;
-  transform: scaleX(-1);
-}
-
-.jogo__vaga-interrogacao {
+.jogo__invasao {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: clamp(2rem, 7vh, 3.5rem);
-  color: var(--color-mustard);
+  z-index: 4;
+  font-family: var(--font-pixel), monospace;
+  text-transform: uppercase;
+}
+
+.jogo__invasao--terminal,
+.jogo__invasao--video,
+.jogo__invasao--botoes {
+  background: #000;
+}
+
+/* faixas coloridas e linhas de TV passando por cima da tela que falha */
+.jogo__invasao-ruido {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.35) 0 2px, transparent 2px 4px),
+    linear-gradient(180deg, transparent 0 18%, color-mix(in srgb, var(--accent) 60%, transparent) 18% 21%, transparent 21% 52%,
+      rgb(232 17 47 / 0.4) 52% 54%, transparent 54% 77%, rgb(51 66 143 / 0.5) 77% 81%, transparent 81%);
+  background-size: 100% 4px, 100% 100%;
+  animation: jogo-ruido 0.24s steps(3) infinite;
+}
+
+@keyframes jogo-ruido {
+  0% { background-position: 0 0, 0 0; }
+  33% { background-position: 0 1px, 0 -37vh; }
+  66% { background-position: 0 2px, 0 23vh; }
+  100% { background-position: 0 3px, 0 -11vh; }
+}
+
+.jogo__invasao-chuva {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* o terminal escrevendo por cima das letras caindo */
+.jogo__invasao-terminal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: var(--gutter);
+  font-size: clamp(0.75rem, 2.6vw, 1.15rem);
+  color: var(--accent-text);
+  text-shadow: 0 0 8px var(--accent), 0 0 2px var(--accent);
+}
+
+.jogo__invasao-terminal p {
+  width: fit-content;
+  margin: 0 auto 0 max(0px, calc(50% - 16em));
+  padding: 0.2em 0.4em;
+  background: #000;
+}
+
+.jogo__invasao-cursor {
+  animation: jogo-piscar 0.7s steps(1) infinite;
+}
+
+/* o vídeo do celular e, depois, os botões */
+.jogo__invasao-final {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: clamp(1rem, 3vh, 1.75rem);
+  padding: var(--gutter);
+  overflow-y: auto;
+  color: var(--color-cream);
+  font-size: clamp(0.7rem, 2.2vw, 0.95rem);
+}
+
+.jogo__celular {
+  position: relative;
+  flex: none;
+  height: min(68dvh, 40rem);
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 1.5rem;
+  background: #000;
+  box-shadow:
+    0 0 0 6px #2a2a2a,
+    0 0 0 8px #444;
+  /* entra falhando, como sinal chegando (0.9 s, o SINAL do Invasao) */
+  animation: jogo-celular 0.9s steps(1) both;
+}
+
+@keyframes jogo-celular {
+  0% { opacity: 0; }
+  8% { opacity: 1; transform: translateX(-10px) skewX(10deg); filter: hue-rotate(120deg) contrast(3); clip-path: inset(30% 0 40% 0); }
+  16% { opacity: 0; }
+  24% { opacity: 1; transform: translateX(14px); filter: invert(1); clip-path: inset(0 0 60% 0); }
+  32% { transform: translateX(-6px) scaleY(1.04); filter: saturate(6) hue-rotate(-90deg); clip-path: inset(55% 0 0 0); }
+  40% { opacity: 0.4; transform: none; filter: brightness(2); clip-path: none; }
+  50% { opacity: 1; transform: translateX(8px) skewX(-8deg); filter: hue-rotate(200deg) contrast(2); clip-path: inset(10% 0 20% 0); }
+  60% { transform: translateX(-4px); filter: invert(1); clip-path: inset(45% 0 45% 0); }
+  70% { transform: none; filter: contrast(2); clip-path: none; }
+  80% { transform: translateX(3px); filter: hue-rotate(90deg); }
+  90%, 100% { opacity: 1; transform: none; filter: none; clip-path: none; }
+}
+
+/* chiado por cima do celular enquanto o sinal chega, sumindo */
+.jogo__celular::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.18) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, transparent 0 30%, color-mix(in srgb, var(--accent) 60%, transparent) 30% 34%, transparent 34% 62%,
+      rgb(232 17 47 / 0.4) 62% 65%, transparent 65%);
+  background-size: 100% 3px, 100% 100%;
+  animation:
+    jogo-ruido 0.12s steps(3) infinite,
+    jogo-estatica 1.2s steps(6) forwards;
+}
+
+@keyframes jogo-estatica {
+  to { opacity: 0; }
+}
+
+.jogo__invasao--botoes .jogo__celular {
+  height: min(52dvh, 32rem);
+  transition: height 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.jogo__celular-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* espaço do vídeo enquanto ele não chega */
+.jogo__celular-vazio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  height: 100%;
+  font-size: 0.8em;
+  color: var(--color-cream);
+  background: repeating-linear-gradient(135deg, #111 0 12px, #181818 12px 24px);
+}
+
+.jogo__celular-rec {
+  color: var(--color-red-bright);
   animation: jogo-piscar 1s steps(1) infinite;
 }
 
-.jogo__vaga .jogo__titulo {
-  margin-bottom: 0;
+.jogo__invasao-pular {
+  position: absolute;
+  z-index: 2;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  padding: 0.35em 0.7em;
+  border: 0;
+  font: inherit;
+  font-size: 0.75em;
+  text-transform: uppercase;
+  color: var(--color-cream);
+  background: rgb(0 0 0 / 0.6);
+  cursor: pointer;
 }
 
-.jogo__vaga .jogo__dica {
-  max-width: 36ch;
+.jogo__invasao-botoes {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.9rem;
+  width: min(100%, 24rem);
+  text-align: center;
+  animation: jogo-cortina 0.4s steps(5, jump-none) both;
+}
+
+/* botões do convite um pouco menores que o destaque normal, para o do amigo caber em duas
+   linhas (a quebra vem no texto) */
+.jogo__invasao-botoes .jogo__destaque {
+  padding: 0.8rem 1rem;
+  font-size: clamp(0.8rem, 2.4vw, 1rem);
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+/* "Voltar ao jogo" no meio, sob os botões grandes (o espaço da seta dos dois lados) */
+.jogo__invasao-botoes .jogo__opcao {
+  align-self: center;
+  padding-inline: 2rem;
 }
 
 /* aviso de música aberta ao zerar a anterior */

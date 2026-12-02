@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { salvarRecorde } from '@/app/(frontend)/game/actions'
 import { chavePlacar, TOPO, type Placar } from '@/lib/jogo/placar'
 import AberturaContra, { marcaDaAbertura } from './AberturaContra'
+import Invasao from './Invasao'
 import ClipeFundo from './ClipeFundo'
 import { assinarEntrada, modoEntrada, vigiarEntrada, type ModoEntrada } from './entrada'
 import { compartilhar, gerarCard, type DadosCard } from './compartilhar'
@@ -46,7 +47,6 @@ type Tela =
   | 'treinoFim'
   | 'jogando'
   | 'fim'
-  | 'vaga'
   | 'creditos'
 
 // telas em que a pista está rodando (música dos menus desligada, controle nas colunas)
@@ -109,12 +109,6 @@ const FALAS: { quem: Integrante; textos: string[] }[] = [
       'Tô vendo tudo daqui. Mais uma dessa e a gente conversa.',
     ],
   },
-]
-const FALAS_FINAL = [
-  'A Cereja Bloom tá sem guitarrista. E você acabou de provar que dá conta.',
-  'Três músicas, zero desculpa. A vaga de guitarrista é sua, se quiser.',
-  'Faltava alguém na guitarra e acabamos de encontrar.',
-  'Chega de tocar sozinho. Vem tocar com a gente.',
 ]
 
 // índice da última música que já dá para jogar (o final vem depois dela)
@@ -333,6 +327,55 @@ function DialogoComoJogar({
         </button>
       </div>
     </div>
+  )
+}
+
+// botões do convite no fim do recrutamento: os grandes (vermelhos, como o "Me ensina a jogar")
+// e, depois, as opções normais; setas mudam o marcado, Enter escolhe
+type BotaoConvite = { rotulo: string; escolher: () => void; grande?: boolean; volta?: boolean }
+
+function BotoesConvite({ itens }: { itens: BotaoConvite[] }) {
+  const [marcado, setMarcado] = useState(0)
+  const atual = useRef({ marcado, itens })
+  useEffect(() => {
+    atual.current = { marcado, itens }
+  })
+  const escolher = (i: number) => {
+    const item = atual.current.itens[i]
+    tocarSom(item.volta ? 'voltar' : 'escolher')
+    item.escolher()
+  }
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      const n = atual.current.itens.length
+      if (['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault()
+        tocarSom('mover')
+        const passo = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? n - 1 : 1
+        setMarcado((m) => (m + passo) % n)
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        escolher(atual.current.marcado)
+      }
+    }
+    window.addEventListener('keydown', tecla)
+    return () => window.removeEventListener('keydown', tecla)
+  }, [])
+  return (
+    <>
+      {itens.map((item, i) => (
+        <button
+          key={item.rotulo}
+          type="button"
+          className={item.grande ? 'jogo__destaque' : 'jogo__opcao'}
+          aria-current={marcado === i}
+          onMouseEnter={() => setMarcado(i)}
+          onClick={() => escolher(i)}
+        >
+          {px(item.rotulo)}
+        </button>
+      ))}
+    </>
   )
 }
 
@@ -816,7 +859,9 @@ export default function JogoRitmo({
   const [resultado, setResultado] = useState<Resultado | null>(null)
   const [novoRecorde, setNovoRecorde] = useState(false)
   const [desbloqueou, setDesbloqueou] = useState<string | null>(null) // música aberta por esta partida
-  const [vagaDoMenu, setVagaDoMenu] = useState(false) // final aberto pelo menu (sem pontuação para ver)
+  // final do recrutamento depois da última música: a pontuação aparece normal ('esperando')
+  // e logo começa a "invasão" por cima dela ('ativa')
+  const [invasao, setInvasao] = useState<'nao' | 'esperando' | 'ativa'>('nao')
   const [avisoAmigo, setAvisoAmigo] = useState('') // "link copiado" na tela da vaga
   const usouCodigo = useRef(false) // partida encerrada pelo código secreto: mostra o desbloqueio de novo
   const [placar, setPlacar] = useState(placarInicial)
@@ -896,9 +941,8 @@ export default function JogoRitmo({
       setAvisoEnvio('')
       setDialogo(false)
       setAvisoAmigo('')
-      if (final) gravar(VAGA_VISTA, '1')
-      setVagaDoMenu(false)
-      setTela(final ? 'vaga' : 'fim')
+      setInvasao(final ? 'esperando' : 'nao')
+      setTela('fim')
     }
   }, [musica, nivel, faixas, recrutamento])
 
@@ -1000,6 +1044,23 @@ export default function JogoRitmo({
     window.addEventListener('keydown', tecla)
     return () => window.removeEventListener('keydown', tecla)
   }, [tela])
+
+  // sai do final do recrutamento e volta para a pontuação
+  const sairDaInvasao = () => {
+    musicaMenu(true)
+    setInvasao('nao')
+  }
+
+  // final do recrutamento: a pontuação fica um pouco na tela e aí começa a invasão
+  useEffect(() => {
+    if (tela !== 'fim' || invasao !== 'esperando') return
+    const id = setTimeout(() => {
+      gravar(VAGA_VISTA, '1')
+      musicaMenu(false)
+      setInvasao('ativa')
+    }, 1200)
+    return () => clearTimeout(id)
+  }, [tela, invasao])
 
   // música dos menus sai durante a partida e volta depois
   const telaAnterior = useRef(tela)
@@ -1200,19 +1261,6 @@ export default function JogoRitmo({
                     setTela('creditos')
                   },
                 },
-                ...(recrutamento && ler(VAGA_VISTA)
-                  ? [
-                      {
-                        rotulo: 'Vaga aberta',
-                        escolher: () => {
-                          setChegada(false)
-                          setAvisoAmigo('')
-                          setVagaDoMenu(true)
-                          setTela('vaga')
-                        },
-                      },
-                    ]
-                  : []),
               ]}
             />
             <div className="jogo__assinatura">
@@ -1552,59 +1600,38 @@ export default function JogoRitmo({
         </div>
       )}
 
-      {tela === 'vaga' && (
-        <div className="jogo__tela jogo__vaga">
-          {/* a banda com o lugar do guitarrista vazio */}
-          <div className="jogo__vaga-banda" aria-hidden="true">
-            {['baixista', 'baterista', 'vazio', 'tecladista', 'vocalista'].map((quem) =>
-              quem === 'vazio' ? (
-                <span key={quem} className="jogo__vaga-vazio">
-                  <Image
-                    className="jogo__vaga-sombra"
-                    src="/jogo/abertura/baixista.png"
-                    alt=""
-                    width={122}
-                    height={140}
-                    unoptimized
-                  />
-                  <span className="jogo__vaga-interrogacao">?</span>
-                </span>
-              ) : (
-                <Image key={quem} src={`/jogo/abertura/${quem}.png`} alt="" width={61} height={140} unoptimized />
-              ),
-            )}
-          </div>
-          <h2 className="jogo__titulo">
-            {px('Sério.')}
-            <br />
-            {px('Vem tocar com a gente.')}
-          </h2>
-          <FalaSorteada quem="vocalista" textos={FALAS_FINAL} />
-          <MenuRetro
-            centro
-            itens={[
-              {
-                rotulo: px('Quero tocar com vocês'),
-                escolher: () => window.open(INSTAGRAM_DIRECT, '_blank', 'noopener'),
-              },
-              {
-                rotulo: 'Chamar um amigo guitarrista',
-                escolher: async () => {
-                  const copiou = await chamarAmigo()
-                  setAvisoAmigo(copiou ? 'Link copiado. Envie para seu amigo.' : '')
-                },
-              },
-              vagaDoMenu
-                ? { rotulo: 'Voltar', volta: true, escolher: () => setTela('abertura') }
-                : { rotulo: px('Ver minha pontuação'), escolher: () => setTela('fim') },
-            ]}
-          />
-          {avisoAmigo && <p className="jogo__dica jogo__aviso">{px(avisoAmigo)}</p>}
-        </div>
+      {/* final do recrutamento: depois de Desaforo, por cima da pontuação */}
+      {tela === 'fim' && invasao === 'ativa' && (
+        <Invasao
+          onSair={sairDaInvasao}
+          botoes={
+            <>
+              <BotoesConvite
+                itens={[
+                  {
+                    rotulo: 'Entre em contato',
+                    grande: true,
+                    escolher: () => window.open(INSTAGRAM_DIRECT, '_blank', 'noopener'),
+                  },
+                  {
+                    rotulo: 'Envie para seu amigo\nguitarrista', // sempre em duas linhas
+                    grande: true,
+                    escolher: async () => {
+                      const copiou = await chamarAmigo()
+                      setAvisoAmigo(copiou ? 'Link copiado. Envie para seu amigo.' : '')
+                    },
+                  },
+                  { rotulo: 'Voltar ao jogo', volta: true, escolher: sairDaInvasao },
+                ]}
+              />
+              {avisoAmigo && <p className="jogo__dica jogo__aviso">{px(avisoAmigo)}</p>}
+            </>
+          }
+        />
       )}
 
       {tela === 'fim' && resultado && musica && (
-        <div className="jogo__tela">
+        <div className={invasao === 'ativa' ? 'jogo__tela jogo__tela--invadida' : 'jogo__tela'}>
           <LogoPequeno marca={marca} />
           <span className="jogo__subtitulo">
             {px(`${musica.titulo} · ${NIVEIS.find((x) => x.id === nivel)!.nome}`)}
@@ -1660,7 +1687,7 @@ export default function JogoRitmo({
               <dd>{resultado.erros}</dd>
             </div>
           </dl>
-          {!dialogo && (
+          {!dialogo && invasao !== 'ativa' && (
             <MenuRetro
               itens={[
                 // a próxima música da lista, se já está aberta, na mesma dificuldade
