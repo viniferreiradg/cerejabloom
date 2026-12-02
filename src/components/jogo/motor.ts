@@ -116,12 +116,16 @@ export function semAcento(texto: string) {
 }
 
 export class MotorJogo {
-  private ctx: AudioContext
+  private ctx!: AudioContext
+  // o celular apagou a tela (ou uma ligação tomou o som): o contexto de áudio pode nunca mais
+  // voltar, e é ele o relógio do jogo. No próximo toque ele é trocado por um novo.
+  private dormiu = false
+  private posicaoPausa = 0 // onde a música estava ao pausar (segundos)
   private base: AudioBuffer | null = null
   private guitarra: AudioBuffer | null = null
   private fontes: AudioBufferSourceNode[] = []
-  private ganhoGuitarra: GainNode
-  private ganhoSom: GainNode
+  private ganhoGuitarra!: GainNode
+  private ganhoSom!: GainNode
   private sonsErro: AudioBuffer[] = []
   private ultimoErro = -1
 
@@ -143,7 +147,7 @@ export class MotorJogo {
   private mapa: Mapa | null = null
   private fim: number | null = null // segundo da música em que a partida acaba
   private festa: number | null = null // momento em que começou o "YOU ROCK!!"
-  private atalhoFim = false // código secreto: encerra a música agora (só em desenvolvimento)
+  private atalhoFim = false // código secreto: encerra a música agora (só para teste)
   private ganhoBase: GainNode | null = null
   private nivel: Nivel = 'medio'
   // a pista tem sempre 5 colunas; nos níveis mais fáceis as notas só usam as primeiras
@@ -195,12 +199,7 @@ export class MotorJogo {
     this.suave.after(this.topo)
     this.gt = this.topo.getContext('2d')!
     liberarAudio()
-    this.ctx = new AudioContext({ latencyHint: 'interactive' })
-    this.ganhoGuitarra = this.ctx.createGain()
-    this.ganhoGuitarra.connect(this.ctx.destination)
-    this.ganhoSom = this.ctx.createGain()
-    this.ganhoSom.gain.value = 0.8
-    this.ganhoSom.connect(this.ctx.destination)
+    this.criarContexto()
 
     this.lerTema()
     this.redimensionar()
@@ -208,10 +207,79 @@ export class MotorJogo {
     window.addEventListener('keydown', this.teclaDesce)
     window.addEventListener('keyup', this.teclaSobe)
     document.addEventListener('visibilitychange', this.aoEsconder)
+    canvas.addEventListener('touchstart', this.semLupa, { passive: false })
     canvas.addEventListener('pointerdown', this.toqueDesce)
     canvas.addEventListener('pointerup', this.toqueSobe)
     canvas.addEventListener('pointercancel', this.toqueSobe)
     this.raf = requestAnimationFrame(this.quadro)
+  }
+
+  private criarContexto() {
+    const c = new AudioContext({ latencyHint: 'interactive' })
+    this.ctx = c
+    this.ganhoGuitarra = c.createGain()
+    this.ganhoGuitarra.connect(c.destination)
+    this.ganhoSom = c.createGain()
+    this.ganhoSom.gain.value = 0.8
+    this.ganhoSom.connect(c.destination)
+    // "interrupted" só existe no Safari (ligação, Siri, tela apagada)
+    c.onstatechange = () => {
+      if (this.ctx !== c || (c.state as string) !== 'interrupted') return
+      this.dormiu = true
+      this.pausar()
+    }
+  }
+
+  // Chamado num toque, antes de tocar: se o celular dormiu, troca o contexto de áudio (tem que
+  // ser dentro do toque, senão o iPhone não libera o som). As músicas já decodificadas servem
+  // no contexto novo. Responde se trocou.
+  private acordar() {
+    liberarAudio()
+    const trocar = this.dormiu || (this.ctx.state as string) === 'interrupted' || this.ctx.state === 'closed'
+    if (trocar) {
+      this.dormiu = false
+      this.pararFontes()
+      this.sustentos.clear()
+      const velho = this.ctx
+      velho.onstatechange = null
+      this.criarContexto()
+      velho.close().catch(() => {})
+    }
+    return trocar
+  }
+
+  // resume() que não fica esperando para sempre; se o som não voltou, troca no próximo toque
+  private async ligarSom() {
+    const c = this.ctx
+    await Promise.race([c.resume().catch(() => {}), new Promise((ok) => setTimeout(ok, 1500))])
+    const ok = this.ctx === c && c.state === 'running'
+    if (this.ctx === c && !ok) this.dormiu = true
+    return ok
+  }
+
+  // começou sem som liberado: fica na pausa, e o "Continuar" (um toque) resolve
+  private esperarToque() {
+    this.pausado = true
+    this.onPausa(true)
+  }
+
+  // põe a música para tocar a partir de `pos` (negativo: ainda vai começar)
+  private tocarDe(pos: number) {
+    const c = this.ctx
+    const quando = c.currentTime + (pos < 0 ? 0 : 0.15)
+    this.inicio = quando - pos
+    this.ganhoGuitarra.gain.cancelScheduledValues(0)
+    this.ganhoGuitarra.gain.value = 1
+    const fb = c.createBufferSource()
+    fb.buffer = this.base
+    this.ganhoBase = c.createGain()
+    this.ganhoBase.gain.value = 0.9
+    fb.connect(this.ganhoBase).connect(c.destination)
+    const fg = c.createBufferSource()
+    fg.buffer = this.guitarra
+    fg.connect(this.ganhoGuitarra)
+    for (const f of [fb, fg]) f.start(Math.max(quando, this.inicio), Math.max(0, pos))
+    this.fontes = [fb, fg]
   }
 
   // `fim`: segundo da música em que a partida acaba (sem ele, vai até o fim do áudio)
@@ -224,14 +292,16 @@ export class MotorJogo {
     }
     const [b, gt, m] = await Promise.all([baixar(urlBase), baixar(urlGuitarra), baixar(urlMapa)])
     const [ab, ag, mapa] = await Promise.all([b.arrayBuffer(), gt.arrayBuffer(), m.json()])
-    ;[this.base, this.guitarra] = await Promise.all([this.ctx.decodeAudioData(ab), this.ctx.decodeAudioData(ag)])
+    // decodifica fora do contexto que toca, que pode ser trocado no meio (ver acordar)
+    const dec = new OfflineAudioContext(2, 1, this.ctx.sampleRate)
+    ;[this.base, this.guitarra] = await Promise.all([dec.decodeAudioData(ab), dec.decodeAudioData(ag)])
     this.mapa = mapa
     // sons de erro: se algum falhar, o jogo segue sem ele
     const sons = await Promise.all(
       SONS_ERRO.map((url) =>
         fetch(url)
           .then((r) => r.arrayBuffer())
-          .then((a) => this.ctx.decodeAudioData(a))
+          .then((a) => dec.decodeAudioData(a))
           .catch(() => null),
       ),
     )
@@ -245,18 +315,20 @@ export class MotorJogo {
     window.removeEventListener('keydown', this.teclaDesce)
     window.removeEventListener('keyup', this.teclaSobe)
     document.removeEventListener('visibilitychange', this.aoEsconder)
+    this.canvas.removeEventListener('touchstart', this.semLupa)
     this.canvas.removeEventListener('pointerdown', this.toqueDesce)
     this.canvas.removeEventListener('pointerup', this.toqueSobe)
     this.canvas.removeEventListener('pointercancel', this.toqueSobe)
     this.suave.remove()
     this.topo.remove()
-    this.ctx.close()
+    this.ctx.onstatechange = null
+    this.ctx.close().catch(() => {})
   }
 
   async iniciar(nivel: Nivel, ajusteMs: number) {
     if (!this.mapa || !this.base || !this.guitarra) return
-    liberarAudio()
-    await this.ctx.resume()
+    this.acordar()
+    const comSom = await this.ligarSom()
     this.pararFontes()
     this.nivel = nivel
     this.ajuste = ajusteMs
@@ -265,29 +337,20 @@ export class MotorJogo {
     this.notas = dados.notas.map(([t, col, dur]) => ({ t, col, dur, estado: 'pendente', segurando: false }))
     this.zerarPartida()
 
-    this.inicio = this.ctx.currentTime + ANTECEDENCIA
-    this.ganhoGuitarra.gain.cancelScheduledValues(0)
-    this.ganhoGuitarra.gain.value = 1
-    const fb = this.ctx.createBufferSource()
-    fb.buffer = this.base
-    this.ganhoBase = this.ctx.createGain()
-    this.ganhoBase.gain.value = 0.9
-    fb.connect(this.ganhoBase).connect(this.ctx.destination)
-    const fg = this.ctx.createBufferSource()
-    fg.buffer = this.guitarra
-    fg.connect(this.ganhoGuitarra)
-    fb.start(this.inicio)
-    fg.start(this.inicio)
-    this.fontes = [fb, fg]
+    this.tocarDe(-ANTECEDENCIA)
     this.rodando = true
     this.pausado = false
+    if (!comSom) {
+      this.posicaoPausa = -ANTECEDENCIA
+      this.esperarToque()
+    }
   }
 
   // tutorial: mesma pista, notas geradas aqui, metrônomo no lugar da música
   async iniciarTreino(nivel: Nivel, ajusteMs: number) {
     if (!this.mapa) return
-    liberarAudio()
-    await this.ctx.resume()
+    this.acordar()
+    const comSom = await this.ligarSom()
     this.pararFontes()
     this.nivel = nivel
     this.ajuste = ajusteMs
@@ -298,6 +361,7 @@ export class MotorJogo {
     this.rodando = true
     this.pausado = false
     this.carregarEtapa(1.5)
+    if (!comSom) this.esperarToque()
   }
 
   private zerarPartida() {
@@ -454,21 +518,24 @@ export class MotorJogo {
   // chamado num toque/clique: garante que o navegador deixe a partida tocar som depois,
   // mesmo que ela comece sozinha quando a música terminar de carregar
   destravar() {
-    liberarAudio()
-    this.ctx.resume()
+    this.acordar()
+    this.ctx.resume().catch(() => {})
   }
 
   pausar() {
     if (!this.rodando || this.pausado || this.festa !== null) return
     this.pausado = true
-    this.ctx.suspend()
+    this.posicaoPausa = this.ctx.currentTime - this.inicio
+    this.ctx.suspend().catch(() => {})
     this.pressionadas.fill(false)
     this.onPausa(true)
   }
 
   async continuar() {
     if (!this.pausado) return
-    await this.ctx.resume()
+    // contexto novo: a música volta de onde tinha parado
+    if (this.acordar() && !this.treino) this.tocarDe(this.posicaoPausa)
+    if (!(await this.ligarSom()) || !this.pausado) return
     this.pausado = false
     this.onPausa(false)
   }
@@ -481,7 +548,8 @@ export class MotorJogo {
     this.rodando = false
     this.pausado = false
     this.pararFontes()
-    this.ctx.resume()
+    this.acordar()
+    this.ctx.resume().catch(() => {})
   }
 
   // ---------- tempo ----------
@@ -876,11 +944,23 @@ export class MotorJogo {
     return Math.max(0, Math.min(this.colunas - 1, Math.floor((x - esquerda) / larguraColuna)))
   }
 
+  // segurar o dedo no iPhone abre a lupa de selecionar texto; só cancelar o touchstart impede
+  // (o preventDefault do pointerdown não basta)
+  private semLupa = (e: TouchEvent) => {
+    if (this.rodando && !this.pausado && e.cancelable) e.preventDefault()
+  }
+
   private toqueDesce = (e: PointerEvent) => {
     if (!this.rodando || this.pausado) return
     e.preventDefault()
     const r = this.canvas.getBoundingClientRect()
-    const col = this.colunaNoX((e.clientX - r.left) / this.escala)
+    const x = (e.clientX - r.left) / this.escala
+    // com ?teste no endereço (também no site), tocar na pontuação encerra a música
+    if (x < this.W * 0.45 && (e.clientY - r.top) / this.escala < 36 && new URLSearchParams(location.search).has('teste')) {
+      this.pularParaOFim()
+      return
+    }
+    const col = this.colunaNoX(x)
     this.ponteiros.set(e.pointerId, col)
     this.pressionar(col)
   }
@@ -893,7 +973,12 @@ export class MotorJogo {
   }
 
   private aoEsconder = () => {
-    if (document.hidden) this.pausar()
+    if (!document.hidden) return
+    this.pausar()
+    if (!matchMedia('(pointer: coarse)').matches) return
+    this.dormiu = true
+    // na comemoração não tem pausa e o relógio ia parar: vai direto para a pontuação
+    if (this.rodando && this.festa !== null) this.terminar()
   }
 
   // ---------- desenho ----------

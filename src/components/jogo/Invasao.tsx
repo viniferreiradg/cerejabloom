@@ -6,10 +6,11 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { semAcento as px } from './motor'
-import { somFalha, somLetra } from './sons'
+import { carregarAudio, somFalha, somLetra, tocarEmendado } from './sons'
 
 // vídeo vertical da banda (null = mostra o espaço reservado no lugar)
 const VIDEO_FINAL: string | null = '/jogo/final/convite.mp4'
+const AUDIO_FINAL = '/jogo/final/convite.m4a' // o som do vídeo, que toca separado (ver carregarAudio)
 const ESPERA_SEM_VIDEO = 4 // segundos no espaço reservado antes dos botões
 // Souvenir continua de onde o vídeo parou (já no volume baixo da mistura do vídeo) e toca
 // até a pessoa voltar para o jogo
@@ -125,30 +126,50 @@ export default function Invasao({
 }) {
   const [fase, setFase] = useState<Fase>('falha')
   const video = useRef<HTMLVideoElement>(null)
-  const musica = useRef<HTMLAudioElement | null>(null)
+  const audios = useRef<{ antes: AudioBuffer; depois: AudioBuffer | null } | null>(null)
+  const semAudio = useRef(false) // não deu para carregar o som: o vídeo toca com o dele
+  const pararSom = useRef<() => void>(() => {})
 
-  // a música continua quando o vídeo acaba (mesmo se a pessoa pulou e ele seguiu tocando)
-  const continuarMusica = () => {
-    musica.current?.play().catch(() => {})
+  // o som acompanha o vídeo, e a música continua quando ele acaba (mesmo se a pessoa pulou)
+  const acompanhar = () => {
+    const el = video.current
+    if (!el || !audios.current || el.paused || el.ended) return
+    pararSom.current()
+    pararSom.current = tocarEmendado(audios.current.antes, audios.current.depois, el.currentTime, el.duration)
+  }
+  const silenciar = () => {
+    if (video.current?.ended) return // acabou: a música segue
+    pararSom.current()
+    pararSom.current = () => {}
   }
   useEffect(() => {
-    const el = new Audio(MUSICA_DEPOIS)
-    el.preload = 'auto'
-    musica.current = el
+    let vivo = true
+    Promise.all([carregarAudio(AUDIO_FINAL), carregarAudio(MUSICA_DEPOIS).catch(() => null)]).then(
+      ([antes, depois]) => {
+        if (!vivo) return
+        audios.current = { antes, depois }
+        acompanhar() // se o vídeo já começou
+      },
+      () => {
+        semAudio.current = true
+      },
+    )
     return () => {
-      el.pause()
-      musica.current = null
+      vivo = false
+      pararSom.current()
     }
   }, [])
 
-  // o celular entra falhando, como sinal chegando, e aí o vídeo começa com som; se o
-  // navegador não deixar, começa mudo (melhor que parado)
+  // o celular entra falhando, como sinal chegando, e aí o vídeo começa, mudo (o som vem de
+  // `acompanhar`). Sem o som separado, tenta com o do próprio vídeo.
   useEffect(() => {
     if (fase !== 'video') return
     somFalha(SINAL)
     const id = setTimeout(() => {
       const el = video.current
-      el?.play().catch(() => {
+      if (!el) return
+      el.muted = !semAudio.current
+      el.play().catch(() => {
         el.muted = true
         el.play().catch(() => setFase('botoes'))
       })
@@ -205,11 +226,12 @@ export default function Invasao({
                 className="jogo__celular-video"
                 src={VIDEO_FINAL}
                 playsInline
+                muted
                 preload="auto"
-                onEnded={() => {
-                  setFase('botoes')
-                  continuarMusica()
-                }}
+                onPlaying={acompanhar}
+                onPause={silenciar}
+                onWaiting={silenciar}
+                onEnded={() => setFase('botoes')}
                 onError={() => setFase('botoes')}
               />
             ) : (

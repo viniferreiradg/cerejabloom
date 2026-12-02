@@ -863,6 +863,7 @@ p {
     var(--bg);
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* clipe mudo no fundo, cobrindo a tela inteira como um background-size: cover */
@@ -1220,6 +1221,13 @@ p {
   width: auto;
   height: min(130px, 15vh);
   animation: none;
+}
+
+/* no celular (em pé ou deitado) a pontuação fica sem a marca, para caber sem rolagem */
+@media (max-width: 700px), (max-height: 500px) {
+  .jogo__tela--fim .jogo__logo {
+    display: none;
+  }
 }
 
 .jogo__titulo {
@@ -2485,6 +2493,8 @@ p {
    Utility
    ============================================ */
 .visually-hidden {
+  user-select: none;
+  -webkit-user-select: none;
   position: absolute;
   width: 1px;
   height: 1px;

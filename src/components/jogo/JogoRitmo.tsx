@@ -909,7 +909,10 @@ export default function JogoRitmo({
   // só no desenvolvimento: /game?zerar apaga o progresso deste navegador (músicas zeradas,
   // tutorial visto, recordes pessoais, final visto) e recarrega como jogador novo
   useEffect(() => {
-    if (process.env.NODE_ENV === 'production' || !new URLSearchParams(location.search).has('zerar')) return
+    // no site só vale junto com ?teste (/game?teste&zerar)
+    const params = new URLSearchParams(location.search)
+    const teste = params.has('teste')
+    if (!params.has('zerar') || (process.env.NODE_ENV === 'production' && !teste)) return
     try {
       Object.keys(localStorage)
         .filter((k) => k.startsWith('jogo:'))
@@ -917,7 +920,7 @@ export default function JogoRitmo({
     } catch {
       /* sem acesso ao armazenamento: nada a apagar */
     }
-    location.replace(location.pathname)
+    location.replace(location.pathname + (teste ? '?teste' : ''))
   }, [])
   const cardRef = useRef<{ chave: string; blob: Blob } | null>(null)
   const entrada = useModoEntrada()
@@ -1685,7 +1688,7 @@ export default function JogoRitmo({
       )}
 
       {tela === 'fim' && resultado && musica && (
-        <div className={invasao === 'ativa' ? 'jogo__tela jogo__tela--invadida' : 'jogo__tela'}>
+        <div className={invasao === 'ativa' ? 'jogo__tela jogo__tela--fim jogo__tela--invadida' : 'jogo__tela jogo__tela--fim'}>
           <LogoPequeno marca={marca} />
           <span className="jogo__subtitulo">
             {px(`${musica.titulo} · ${NIVEIS.find((x) => x.id === nivel)!.nome}`)}

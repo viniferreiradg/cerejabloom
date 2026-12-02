@@ -27,7 +27,7 @@ function obterCtx() {
   try {
     liberarAudio()
     ctx ??= new AudioContext()
-    if (ctx.state === 'suspended') ctx.resume()
+    if (ctx.state !== 'running') ctx.resume().catch(() => {})
     return ctx
   } catch {
     return null // navegador sem áudio: segue em silêncio
@@ -189,6 +189,37 @@ export function musicaMenu(ligar: boolean, atraso = 0) {
   }
 }
 
+// O celular apagou a tela: o contexto de áudio pode não voltar nunca mais. No primeiro toque
+// depois disso ele é trocado por um novo, e a música dos menus segue de onde estava.
+let dormiu = false
+function renovar() {
+  if (!dormiu) return
+  dormiu = false
+  const velho = ctx
+  const musica = pagina.__musicaMenu
+  ctx = null
+  pagina.__musicaMenu = undefined
+  if (musica) {
+    const { currentTime } = musica.el
+    musica.el.pause()
+    if (musica.ligada) {
+      musicaMenu(true)
+      const nova = pagina.__musicaMenu as Musica | undefined
+      if (nova) nova.el.currentTime = currentTime
+    }
+  }
+  velho?.close().catch(() => {})
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden || !ctx || !matchMedia('(pointer: coarse)').matches) return
+    dormiu = true
+    pagina.__musicaMenu?.el.pause()
+  })
+  // antes de qualquer botão: o som do próprio toque já sai no contexto novo
+  for (const tipo of ['touchend', 'click', 'keydown']) document.addEventListener(tipo, renovar, true)
+}
+
 // ---------- fala dos integrantes ----------
 // o "bipe" de cada letra das caixas de diálogo dos RPGs japoneses antigos; cada integrante
 // tem o seu tom (tom = multiplicador da frequência)
@@ -285,6 +316,39 @@ export function somFalha(dur: number) {
     r.connect(f).connect(g).connect(c.destination)
     r.start(t)
     t += rajada + Math.random() * 0.08
+  }
+}
+
+// ---------- som do vídeo do final ----------
+// O vídeo abre sozinho, sem toque, e aí o iPhone não deixa um vídeo ou <audio> tocar com som.
+// O contexto de áudio do jogo já foi liberado pelos toques de antes e pode tocar.
+export async function carregarAudio(url: string) {
+  const c = obterCtx()
+  const r = await fetch(url)
+  if (!c || !r.ok) throw new Error(`Falha ao carregar ${url}`)
+  return c.decodeAudioData(await r.arrayBuffer())
+}
+
+// toca `antes` a partir de `desde` segundos e emenda `depois` quando o vídeo (de `duracao`
+// segundos) acabar; devolve como parar
+export function tocarEmendado(antes: AudioBuffer, depois: AudioBuffer | null, desde: number, duracao: number) {
+  const c = obterCtx()
+  if (!c) return () => {}
+  const fontes: AudioBufferSourceNode[] = []
+  const tocar = (buffer: AudioBuffer, em: number, pos: number) => {
+    const f = c.createBufferSource()
+    f.buffer = buffer
+    f.connect(c.destination)
+    f.start(c.currentTime + em, pos)
+    fontes.push(f)
+  }
+  if (desde < antes.duration) tocar(antes, 0, desde)
+  if (depois) tocar(depois, Math.max(0, duracao - desde), 0)
+  return () => {
+    for (const f of fontes) {
+      f.stop()
+      f.disconnect()
+    }
   }
 }
 
