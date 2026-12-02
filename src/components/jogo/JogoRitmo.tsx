@@ -878,6 +878,20 @@ export default function JogoRitmo({
   const [dialogo, setDialogo] = useState(false)
   const [previa, setPrevia] = useState<string | null>(null)
   const raizRef = useRef<HTMLDivElement>(null)
+
+  // só no desenvolvimento: /game?zerar apaga o progresso deste navegador (músicas zeradas,
+  // tutorial visto, recordes pessoais, final visto) e recarrega como jogador novo
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production' || !new URLSearchParams(location.search).has('zerar')) return
+    try {
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('jogo:'))
+        .forEach((k) => localStorage.removeItem(k))
+    } catch {
+      /* sem acesso ao armazenamento: nada a apagar */
+    }
+    location.replace(location.pathname)
+  }, [])
   const cardRef = useRef<{ chave: string; blob: Blob } | null>(null)
   const entrada = useModoEntrada()
   useEffect(vigiarEntrada, [])
