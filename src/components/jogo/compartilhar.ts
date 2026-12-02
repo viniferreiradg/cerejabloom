@@ -3,7 +3,7 @@
 // no computador baixa a imagem. O link sempre vai copiado, para colar no adesivo de
 // Link do story do Instagram.
 
-import { semAcento } from './motor'
+import { carregarPng, semAcento } from './motor'
 
 export type DadosCard = {
   musica: string // título
@@ -20,15 +20,6 @@ const A = 1920
 
 function cssVar(el: Element, nome: string) {
   return getComputedStyle(el).getPropertyValue(nome).trim()
-}
-
-function carregarImagem(src: string) {
-  return new Promise<HTMLImageElement>((ok, erro) => {
-    const img = new Image()
-    img.onload = () => ok(img)
-    img.onerror = erro
-    img.src = src
-  })
 }
 
 // endereço que abre o jogo; com a pontuação, a prévia do link mostra o card
@@ -53,7 +44,7 @@ export async function gerarCard(d: DadosCard, base: Element): Promise<Blob> {
     vinho: cssVar(document.documentElement, '--color-red-dark') || '#8f0b21',
   }
   await Promise.all([48, 64, 96, 320].map((t) => document.fonts.load(`${t}px ${fonte}`)))
-  const logo = await carregarImagem('/jogo/titulo/logo-hero.png')
+  const logo = await carregarPng('/jogo/titulo/logo-hero.png')
 
   const c = document.createElement('canvas')
   c.width = L

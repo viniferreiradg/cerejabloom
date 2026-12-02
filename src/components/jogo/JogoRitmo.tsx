@@ -12,8 +12,11 @@ import { assinarEntrada, modoEntrada, vigiarEntrada, type ModoEntrada } from './
 import { compartilhar, gerarCard, type DadosCard } from './compartilhar'
 import { musicaMenu, somLetra, tocarSom, tocarVinheta } from './sons'
 import {
+  carregarPng,
   MotorJogo,
   NOMES_CONTROLE,
+  pngPronto,
+  urlPng,
   semAcento as px,
   TECLAS,
   type EstadoTreino,
@@ -508,6 +511,24 @@ const BANDA_NA_MARCA = [
   { img: 'vocalista', w: 88, h: 140, x: 70.8, y: -46.7, largura: 34.2 },
 ]
 
+// imagem do menu pelo PNG original (ver carregarPng); a abertura já deixou essas carregadas,
+// então quase sempre o primeiro quadro já sai com ela
+function usePng(src: string) {
+  const [url, setUrl] = useState(() => pngPronto(src) ?? src)
+  useEffect(() => {
+    let vivo = true
+    urlPng(src).then((u) => vivo && setUrl(u))
+    return () => {
+      vivo = false
+    }
+  }, [src])
+  return url
+}
+
+function ImagemPng({ src, alt, ...resto }: React.ComponentProps<typeof Image> & { src: string }) {
+  return <Image src={usePng(src)} alt={alt} {...resto} />
+}
+
 function MarcaChegando({ animar }: { animar: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -532,9 +553,9 @@ function MarcaChegando({ animar }: { animar: boolean }) {
   // a marca e a banda andam juntas: a caixa tem o tamanho da marca, a banda sai por cima
   return (
     <div ref={ref} className="jogo__marca">
-      <Image className="jogo__marca-img" {...MARCA_HERO} alt={MARCA_HERO.alt} unoptimized priority />
+      <ImagemPng className="jogo__marca-img" {...MARCA_HERO} alt={MARCA_HERO.alt} unoptimized priority />
       {BANDA_NA_MARCA.map((b, i) => (
-        <Image
+        <ImagemPng
           key={b.img}
           className="jogo__banda"
           src={`/jogo/abertura/${b.img}.png`}
@@ -561,13 +582,7 @@ const PAUSA = 280 // ms a mais depois de pontuação
 // imagem de pixel ampliada pelo próprio jogo, por um número inteiro de pixels físicos, já no
 // tamanho exato da tela: o navegador mostra 1 para 1 e não tem como borrar (o do iPhone
 // suaviza imagem ampliada mesmo com image-rendering: pixelated)
-function carregarImagem(src: string) {
-  return new Promise<HTMLImageElement>((ok) => {
-    const img = document.createElement('img')
-    img.onload = () => ok(img)
-    img.src = src
-  })
-}
+// (carregada pedindo o PNG original, ver carregarPng)
 
 function ampliar(img: HTMLImageElement, k: number, cv = document.createElement('canvas')) {
   cv.width = img.width * k
@@ -593,7 +608,7 @@ function Retrato({ src, virar }: { src: string; virar?: boolean }) {
       cv.style.width = `${cv.width / dpr}px`
       cv.style.height = `${cv.height / dpr}px`
     }
-    carregarImagem(src).then((i) => {
+    carregarPng(src).then((i) => {
       img = i
       desenhar()
     })
@@ -1167,7 +1182,7 @@ export default function JogoRitmo({
       raiz.style.setProperty('--padrao', `url(${ampliar(ladrilho, k).toDataURL()})`)
       raiz.style.setProperty('--ladrilho', `${(k * ladrilho.width) / dpr}px`)
     }
-    carregarImagem('/jogo/abertura/padrao.png').then((img) => {
+    carregarPng('/jogo/abertura/padrao.png').then((img) => {
       ladrilho = img
       ajustar()
     })

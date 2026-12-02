@@ -73,6 +73,43 @@ function cssVar(nome: string) {
 
 const SONS_ERRO = [1, 2, 3, 4, 5, 6].map((n) => `/jogo/erros/erro-${n}.mp3`)
 
+// A CDN da hospedagem troca PNG por WebP com perda quando o navegador aceita WebP, e isso
+// borra a pixel art e muda as cores. Pedindo só PNG, ela entrega o arquivo original.
+// `no-cache` porque a resposta não diz que varia com o Accept: sem isso o navegador podia
+// devolver o WebP que já tinha guardado.
+const pngs = new Map<string, Promise<string>>()
+const pngsProntos = new Map<string, string>()
+export function urlPng(src: string) {
+  let p = pngs.get(src)
+  if (!p) {
+    p = fetch(src, { headers: { Accept: 'image/png' }, cache: 'no-cache' })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(r.status)))
+      .then((b) => URL.createObjectURL(b))
+      .catch(() => src)
+      .then((url) => {
+        pngsProntos.set(src, url)
+        return url
+      })
+    pngs.set(src, p)
+  }
+  return p
+}
+// o endereço já carregado, se tiver (para o primeiro quadro já sair com o original)
+export function pngPronto(src: string) {
+  return pngsProntos.get(src)
+}
+export function carregarPng(src: string) {
+  return urlPng(src).then(
+    (url) =>
+      new Promise<HTMLImageElement>((ok, erro) => {
+        const img = new Image()
+        img.onload = () => ok(img)
+        img.onerror = erro
+        img.src = url
+      }),
+  )
+}
+
 // fontes de videogame antigo não têm letras acentuadas (como nos jogos da época)
 export function semAcento(texto: string) {
   return texto.normalize('NFD').replace(/[̀-ͯ]/g, '')

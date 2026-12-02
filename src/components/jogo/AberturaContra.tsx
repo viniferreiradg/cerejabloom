@@ -8,6 +8,7 @@
 // (celular) usa os desenhos em dobro (-hd), com mais detalhe, numa tela de 448 linhas.
 
 import { useEffect, useRef } from 'react'
+import { carregarPng } from './motor'
 import { prepararRasante, somClarao, somImpacto, somRasante } from './sons'
 
 const ALTURA = 224 // linhas da tela, como no Mega Drive
@@ -38,14 +39,6 @@ const FIM = 7.1
 
 const RASTRO = 5 // cópias azuis atrás de quem entra
 const AZUL = [32, 48, 220] // a cor do rastro
-
-function carregar(src: string) {
-  return new Promise<HTMLImageElement>((ok) => {
-    const i = new Image()
-    i.onload = () => ok(i)
-    i.src = src
-  })
-}
 
 // silhueta azul do desenho, para o rastro
 function silhueta(img: HTMLImageElement) {
@@ -103,9 +96,9 @@ export default function AberturaContra({ onFim }: { onFim: () => void }) {
     cv.addEventListener('pointerdown', pular)
 
     Promise.all([
-      ...ENTRADAS.map((e) => carregar(e.img)),
-      ...ENTRADAS.map((e) => carregar(e.img.replace('.png', '-hd.png'))),
-      carregar('/jogo/titulo/logo-hero.png'),
+      ...ENTRADAS.map((e) => carregarPng(e.img)),
+      ...ENTRADAS.map((e) => carregarPng(e.img.replace('.png', '-hd.png'))),
+      carregarPng('/jogo/titulo/logo-hero.png'),
     ]).then((imgs) => {
       if (!vivo) return
       const logo = imgs.pop()!
