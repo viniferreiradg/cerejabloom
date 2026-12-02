@@ -14,11 +14,11 @@ const VERMELHO = '#e8112f'
 const VINHO = '#8f0b21'
 
 // o logo vem do disco (buscar pela URL do próprio site falha atrás do proxy da hospedagem);
-// a versão 4x já está ampliada sem suavizar, então os pixels ficam nítidos
+// marca Cereja Hero em resolução cheia (ampliada sem suavizar pela própria imagem)
 let logo: Promise<string> | null = null
 function lerLogo() {
   logo ??= fs
-    .readFile(path.join(process.cwd(), 'public/jogo/titulo/logo-4x.png'))
+    .readFile(path.join(process.cwd(), 'public/jogo/titulo/logo-hero.png'))
     .then((b) => `data:image/png;base64,${b.toString('base64')}`)
   return logo
 }
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
         }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={imgLogo} width={512} height={285} alt="" />
+        <img src={imgLogo} width={512} height={293} alt="" />
         {d ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
             <div style={{ fontSize: 20, color: ROSA }}>{px(`${d.musica} · ${d.nivel}`)}</div>

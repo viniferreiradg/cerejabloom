@@ -27,11 +27,11 @@ GRADE = 0.05  # até essa distância da grade de 16 avos, encaixa na grade
 ATAQUE = 0.06  # senão, até essa distância de um ataque da guitarra, encaixa no ataque
 
 
-def agrupar_toques(toques):
+def agrupar_toques(toques, juntos=JUNTOS):
     """Toques simultâneos -> uma nota com N teclas."""
     notas = []
     for tq in sorted(toques, key=lambda x: x["t"]):
-        if notas and tq["t"] - notas[-1]["t"] <= JUNTOS:
+        if notas and tq["t"] - notas[-1]["t"] <= juntos:
             n = notas[-1]
             n["teclas"].add(tq["tecla"])
             n["dur"] = max(n["dur"], tq["dur"])
@@ -60,13 +60,20 @@ def montar(pasta, guitarra, saida):
     tempos = a["tempos"]
     fase, batida, passo16 = a["fase"], a["batida"], a["passo16"]
 
-    notas = agrupar_toques(grav["toques"])
-    atraso = corrigir_atraso(notas, tempos)
+    # gravação corrigida: acorde é só o que está exatamente no mesmo tempo
+    notas = agrupar_toques(grav["toques"], 0.005 if grav.get("corrigida") else JUNTOS)
+    # gravação já corrigida (vinda do próprio mapa, para editar no /game/gravar): sem atraso de novo
+    atraso = 0.0 if grav.get("corrigida") else corrigir_atraso(notas, tempos)
     print(f"{len(grav['toques'])} toques -> {len(notas)} notas; atraso corrigido: {atraso * 1000:+.0f} ms")
 
     # ---- encaixe ----
     na_grade = no_ataque = 0
+    corrigida = bool(grav.get("corrigida"))
     for n in notas:
+        if corrigida:
+            # tempos já encaixados (e talvez ajustados à mão no gravador): ficam como estão
+            n["dur"] = n["dur"] if n["dur"] >= LONGA else 0
+            continue
         t = n["t"] + atraso
         g = fase + round((t - fase) / passo16) * passo16
         if abs(t - g) <= GRADE:

@@ -14,11 +14,22 @@ const PREROLL = 2 // segundos tocando antes do ponto onde começa a gravação
 const JANELA_ANTES = 2.5
 const JANELA_DEPOIS = 4.5
 const VELOCIDADES = [1, 0.85, 0.7, 0.5]
+const LARGURA_MIN = 10 // px de uma nota curta na linha do tempo
+const PONTA = 5 // px da ponta direita que estica a nota
+const LONGA = 0.3 // segundos: menos que isso vira nota curta (como no montar-mapa)
+
+// aplica o mesmo deslocamento (tempo e tecla) a um grupo de notas, a partir de onde estavam
+function moverGrupo(grupo: { toque: Toque; t: number; tecla: number }[], dTempo: number, dTecla: number) {
+  for (const x of grupo) {
+    x.toque.t = Math.round((x.t + dTempo) * 1000) / 1000
+    x.toque.tecla = x.tecla + dTecla
+  }
+}
 
 function formatar(s: number) {
   const m = Math.floor(Math.max(0, s) / 60)
   const r = Math.max(0, s) - m * 60
-  return `${m}:${r.toFixed(1).padStart(4, '0')}`
+  return `${m}:${r.toFixed(3).padStart(6, '0')}` // minutos:segundos.milésimos
 }
 
 function cssVar(nome: string) {
@@ -40,13 +51,30 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
   const abertos = useRef(new Map<number, number>())
   const agendados = useRef(new Set<Toque>())
   const relogio = useRef({ inicioCtx: 0, inicioPos: 0, pos: 0, taxa: 1, tomadaIni: 0 })
-  const arrastoNota = useRef<{ toque: Toque; original: number; copia: Toque[] } | null>(null) // nota sendo trocada de tecla
+  // nota(s) sendo editada(s): "mover" (tempo e tecla, todas as selecionadas juntas)
+  // ou "esticar" (duração da nota pega pela pontinha)
+  const arrastoNota = useRef<{
+    toque: Toque
+    modo: 'mover' | 'esticar'
+    x0: number
+    t0: number
+    grupo: { toque: Toque; t: number; tecla: number }[]
+    original: string
+    copia: Toque[]
+  } | null>(null)
+  const selecionados = useRef(new Set<Toque>())
+  const corrigida = useRef(false) // a gravação carregada já está nos tempos corrigidos do mapa
+  // retângulo de seleção, em px da linha do tempo
+  const caixa = useRef<{ x0: number; y0: number; x1: number; y1: number; somar: boolean; antes: Set<Toque> } | null>(null)
 
   const [pronto, setPronto] = useState(false)
   const [modo, setModo] = useState<'parado' | 'ouvindo' | 'gravando'>('parado')
   const modoRef = useRef(modo)
   const [velocidade, setVelocidade] = useState(1)
   const [ouvirToques, setOuvirToques] = useState(true)
+  // "só a guitarra": a base (bateria, baixo, voz, teclados) vai a zero, na hora, mesmo tocando
+  const [soGuitarra, setSoGuitarra] = useState(false)
+  const ganhoBase = useRef<GainNode | null>(null)
   const ouvirRef = useRef(ouvirToques)
   const [qtd, setQtd] = useState(0)
   const [aviso, setAviso] = useState('Carregando…')
@@ -89,6 +117,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       picos.current = p
 
       if (salvo?.toques) {
+        corrigida.current = !!salvo.corrigida
         toques.current = salvo.toques
         setQtd(salvo.toques.length)
         setAviso(`Gravação anterior carregada (${salvo.toques.length} toques).`)
@@ -132,6 +161,8 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
     const corpo = {
       slug: musica.slug,
       bpm: grade.current.bpm,
+      // gravação que já está nos tempos do mapa continua marcada assim (o montar-mapa não corrige de novo)
+      ...(corrigida.current && { corrigida: true }),
       gravadoEm: new Date().toISOString(),
       toques: toques.current.map(({ t, dur, tecla }) => ({
         t: Math.round(t * 1000) / 1000,
@@ -165,11 +196,16 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       r.inicioPos = ini
       r.inicioCtx = ctx.currentTime + 0.05
       r.tomadaIni = alvo
+      if (!ganhoBase.current) {
+        ganhoBase.current = ctx.createGain()
+        ganhoBase.current.connect(ctx.destination)
+      }
+      ganhoBase.current.gain.value = soGuitarra ? 0 : 1
       for (const buf of [buffers.current.base, buffers.current.guitarra]) {
         const f = ctx.createBufferSource()
         f.buffer = buf
         f.playbackRate.value = velocidade
-        f.connect(ctx.destination)
+        f.connect(buf === buffers.current.base ? ganhoBase.current : ctx.destination)
         f.start(r.inicioCtx, ini)
         fontes.current.push(f)
       }
@@ -180,7 +216,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       modoRef.current = gravar ? 'gravando' : 'ouvindo'
       setModo(modoRef.current)
     },
-    [velocidade],
+    [velocidade, soGuitarra],
   )
 
   const parar = useCallback(() => {
@@ -221,6 +257,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
     const anterior = historico.current.pop()
     if (!anterior) return
     toques.current = anterior
+    selecionados.current = new Set()
     setQtd(anterior.length)
     salvar()
   }, [salvar])
@@ -239,6 +276,21 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         abertos.current.set(tecla, pos)
         return
       }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && modoRef.current === 'parado') {
+        const sel = selecionados.current
+        if (!sel.size) return
+        e.preventDefault()
+        historico.current.push(toques.current.map((x) => ({ ...x })))
+        toques.current = toques.current.filter((x) => !sel.has(x))
+        selecionados.current = new Set()
+        setQtd(toques.current.length)
+        salvar()
+        return
+      }
+      if (e.key === 'Escape') {
+        selecionados.current = new Set()
+        return
+      }
       if (e.repeat) return
       if (e.code === 'Space') {
         e.preventDefault()
@@ -248,9 +300,11 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         if (modoRef.current === 'parado') tocar(true)
         else if (modoRef.current === 'gravando') parar()
       } else if (e.key === 'ArrowLeft') {
-        irPara(posicao() - (e.shiftKey ? 1 : 5))
+        e.preventDefault() // Alt+← também é o "voltar" do navegador
+        irPara(posicao() - (e.altKey ? 0.1 : e.shiftKey ? 1 : 5))
       } else if (e.key === 'ArrowRight') {
-        irPara(posicao() + (e.shiftKey ? 1 : 5))
+        e.preventDefault()
+        irPara(posicao() + (e.altKey ? 0.1 : e.shiftKey ? 1 : 5))
       } else if ((e.ctrlKey || e.metaKey) && k === 'z') {
         desfazer()
       } else if (e.key === 'Home') {
@@ -272,7 +326,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
       window.removeEventListener('keydown', desce)
       window.removeEventListener('keyup', sobe)
     }
-  }, [posicao, tocar, parar, irPara, desfazer])
+  }, [posicao, tocar, parar, irPara, desfazer, salvar])
 
   // ---------- cliques de conferência ----------
   const clique = (quando: number, dur: number, tecla: number) => {
@@ -325,7 +379,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         }
       }
 
-      if (ms - ultimoTexto > 100) {
+      if (ms - ultimoTexto > 30) {
         ultimoTexto = ms
         setTempoTexto(formatar(pos))
       }
@@ -378,16 +432,26 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         g.fillStyle = cores[tecla]
         g.globalAlpha = novo ? 1 : 0.75
         const y = topo + tecla * faixa
-        g.fillRect(x, y + 2, Math.max(4, dur * escala), faixa - 4)
+        g.fillRect(x, y + 2, Math.max(LARGURA_MIN, dur * escala), faixa - 4)
         g.globalAlpha = 1
         if (marcado) {
           g.strokeStyle = creme
           g.lineWidth = 2
-          g.strokeRect(x - 1, y + 1, Math.max(4, dur * escala) + 2, faixa - 2)
+          g.strokeRect(x - 1, y + 1, Math.max(LARGURA_MIN, dur * escala) + 2, faixa - 2)
         }
       }
       const arrastada = arrastoNota.current?.toque
-      for (const x of toques.current) desenharToque(x.t, x.dur, x.tecla, !!x.novo, x === arrastada)
+      for (const x of toques.current)
+        desenharToque(x.t, x.dur, x.tecla, !!x.novo, x === arrastada || selecionados.current.has(x))
+      const cx = caixa.current
+      if (cx) {
+        g.fillStyle = 'rgba(249,248,237,0.08)'
+        g.strokeStyle = creme
+        g.lineWidth = 1
+        const [bx, by] = [Math.min(cx.x0, cx.x1), Math.min(cx.y0, cx.y1)]
+        g.fillRect(bx, by, Math.abs(cx.x1 - cx.x0), Math.abs(cx.y1 - cx.y0))
+        g.strokeRect(bx + 0.5, by + 0.5, Math.abs(cx.x1 - cx.x0), Math.abs(cx.y1 - cx.y0))
+      }
       for (const [tecla, t] of abertos.current) desenharToque(t, pos - t, tecla, true)
 
       g.fillStyle = 'rgba(249,248,237,0.5)'
@@ -429,8 +493,11 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
     return () => cancelAnimationFrame(raf)
   }, [posicao, parar])
 
-  // ---------- arrastar uma nota para outra tecla ----------
-  // a nota só muda de linha (tecla); o tempo dela fica onde foi tocado
+  // ---------- editar uma nota arrastando ----------
+  // pelo corpo: move no tempo (para os lados) e troca de tecla (para cima/baixo);
+  // pela pontinha direita: estica ou encolhe. Encaixa nas 32 avos; com Shift, livre.
+  const escalaDe = (r: DOMRect) => r.width / (JANELA_ANTES + JANELA_DEPOIS)
+
   const notaEm = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
     const x = e.clientX - r.left
@@ -439,14 +506,24 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
     const topo = r.height * 0.6
     const linha = Math.floor((y - topo) / faixa)
     if (linha < 0 || linha > 4) return null
-    const escala = r.width / (JANELA_ANTES + JANELA_DEPOIS)
+    const escala = escalaDe(r)
     const t0 = relogio.current.pos - JANELA_ANTES
-    return (
-      toques.current.find((q) => {
-        const qx = (q.t - t0) * escala
-        return q.tecla === linha && x >= qx - 3 && x <= qx + Math.max(4, q.dur * escala) + 3
-      }) ?? null
-    )
+    for (const q of toques.current) {
+      if (q.tecla !== linha) continue
+      const qx = (q.t - t0) * escala
+      const fim = qx + Math.max(LARGURA_MIN, q.dur * escala)
+      if (x < qx - 2 || x > fim + 3) continue
+      return { toque: q, ponta: x >= fim - PONTA }
+    }
+    return null
+  }
+
+  const encaixar = (t: number, livre: boolean) => {
+    if (livre) return t
+    // 32 avos: a música tem notas "de passagem" quase grudadas (~80 ms), que as 16 avos não pegam
+    const passo = 60 / grade.current.bpm / 8
+    const fase = grade.current.offset
+    return fase + Math.round((t - fase) / passo) * passo
   }
 
   const linhaEm = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -463,14 +540,51 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
   const moverAgulha = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const n = arrastoNota.current
     if (n) {
-      n.toque.tecla = linhaEm(e)
+      const dt = (e.clientX - n.x0) / escalaDe(e.currentTarget.getBoundingClientRect())
+      if (n.modo === 'mover') {
+        const pega = n.grupo.find((x) => x.toque === n.toque)!
+        const dTempo = encaixar(n.t0 + dt, e.shiftKey) - n.t0
+        const dTecla = linhaEm(e) - pega.tecla
+        // o grupo não sai da tela: limita o deslocamento pela nota mais de cima/baixo/esquerda
+        const menorT = Math.min(...n.grupo.map((x) => x.t))
+        const menorK = Math.min(...n.grupo.map((x) => x.tecla))
+        const maiorK = Math.max(...n.grupo.map((x) => x.tecla))
+        const dt2 = Math.max(dTempo, -menorT)
+        const dk = Math.max(-menorK, Math.min(4 - maiorK, dTecla))
+        moverGrupo(n.grupo, dt2, dk)
+      } else {
+        const fimTempo = encaixar(n.t0 + dt, e.shiftKey)
+        const dur = fimTempo - n.toque.t
+        n.toque.dur = dur < LONGA ? 0 : Math.round(dur * 1000) / 1000
+      }
+      return
+    }
+    const cx = caixa.current
+    if (cx) {
+      const r = e.currentTarget.getBoundingClientRect()
+      cx.x1 = e.clientX - r.left
+      cx.y1 = e.clientY - r.top
+      const escala = escalaDe(r)
+      const t0 = relogio.current.pos - JANELA_ANTES
+      const faixa = (r.height * 0.38) / 5
+      const topo = r.height * 0.6
+      const [xa, xb] = [Math.min(cx.x0, cx.x1), Math.max(cx.x0, cx.x1)]
+      const [ya, yb] = [Math.min(cx.y0, cx.y1), Math.max(cx.y0, cx.y1)]
+      const dentro = toques.current.filter((q) => {
+        const qx = (q.t - t0) * escala
+        const qy = topo + q.tecla * faixa
+        return qx + Math.max(LARGURA_MIN, q.dur * escala) >= xa && qx <= xb && qy + faixa >= ya && qy <= yb
+      })
+      selecionados.current = new Set([...(cx.somar ? cx.antes : []), ...dentro])
       return
     }
     const a = arrasto.current
     if (!a) {
-      // mostra que dá para pegar a nota
-      if (e.currentTarget === canvasRef.current && modoRef.current === 'parado')
-        e.currentTarget.style.cursor = notaEm(e) ? 'ns-resize' : ''
+      // mostra o que dá para fazer com a nota embaixo do mouse
+      if (e.currentTarget === canvasRef.current && modoRef.current === 'parado') {
+        const achou = notaEm(e)
+        e.currentTarget.style.cursor = achou ? (achou.ponta ? 'ew-resize' : 'move') : ''
+      }
       return
     }
     const r = e.currentTarget.getBoundingClientRect()
@@ -484,10 +598,39 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
     if (modoRef.current === 'gravando' || e.button !== 0) return
     const geral = e.currentTarget === geralRef.current
     if (!geral && modoRef.current === 'parado') {
-      const toque = notaEm(e)
-      if (toque) {
+      const achou = notaEm(e)
+      const somar = e.ctrlKey || e.metaKey
+      if (achou) {
+        const { toque, ponta } = achou
+        const sel = selecionados.current
+        if (somar) {
+          // Ctrl+clique: põe ou tira a nota da seleção, sem arrastar
+          if (sel.has(toque)) sel.delete(toque)
+          else sel.add(toque)
+          return
+        }
+        if (!sel.has(toque)) selecionados.current = new Set([toque])
         e.currentTarget.setPointerCapture(e.pointerId)
-        arrastoNota.current = { toque, original: toque.tecla, copia: toques.current.map((x) => ({ ...x })) }
+        const grupo = ponta ? [toque] : [...selecionados.current]
+        arrastoNota.current = {
+          toque,
+          modo: ponta ? 'esticar' : 'mover',
+          x0: e.clientX,
+          t0: ponta ? toque.t + Math.max(toque.dur, 0) : toque.t,
+          grupo: grupo.map((x) => ({ toque: x, t: x.t, tecla: x.tecla })),
+          original: JSON.stringify(grupo.map((x) => [x.t, x.dur, x.tecla])),
+          copia: toques.current.map((x) => ({ ...x })),
+        }
+        return
+      }
+      // espaço vazio na área das notas: retângulo de seleção (em cima, na onda, continua puxando a música)
+      const r = e.currentTarget.getBoundingClientRect()
+      const y = e.clientY - r.top
+      if (y >= r.height * 0.6 - 4) {
+        e.currentTarget.setPointerCapture(e.pointerId)
+        const x = e.clientX - r.left
+        caixa.current = { x0: x, y0: y, x1: x, y1: y, somar, antes: new Set(selecionados.current) }
+        if (!somar) selecionados.current = new Set()
         return
       }
     }
@@ -499,11 +642,16 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
   }
 
   const soltarAgulha = () => {
+    if (caixa.current) {
+      caixa.current = null
+      return
+    }
     const n = arrastoNota.current
     if (n) {
       arrastoNota.current = null
-      if (n.toque.tecla !== n.original) {
+      if (JSON.stringify(n.grupo.map((x) => [x.toque.t, x.toque.dur, x.toque.tecla])) !== n.original) {
         historico.current.push(n.copia)
+        toques.current.sort((a, b) => a.t - b.t)
         salvar()
       }
       return
@@ -589,6 +737,17 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
           <input type="checkbox" checked={ouvirToques} onChange={(e) => setOuvirToques(e.target.checked)} />
           Bipar meus toques ao ouvir
         </label>
+        <label className="gravador__opcao">
+          <input
+            type="checkbox"
+            checked={soGuitarra}
+            onChange={(e) => {
+              setSoGuitarra(e.target.checked)
+              if (ganhoBase.current) ganhoBase.current.gain.value = e.target.checked ? 0 : 1
+            }}
+          />
+          Só a guitarra
+        </label>
         <button type="button" className="btn btn-sm" disabled={modo !== 'parado'} onClick={limparTudo}>
           Apagar tudo
         </button>
@@ -604,7 +763,7 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
         </p>
         <p>
           Gravar de novo um trecho substitui só aquele trecho. Dá para gravar por partes: pare, volte com <kbd>←</kbd>{' '}
-          (5s) ou <kbd>Shift</kbd>+<kbd>←</kbd> (1s), ou arraste a agulha (na barra de baixo ou na linha de cima), e grave de novo. Cada parada já salva no
+          (5s), <kbd>Shift</kbd>+<kbd>←</kbd> (1s) ou <kbd>Alt</kbd>+<kbd>←</kbd> (0,1s), ou arraste a agulha (na barra de baixo ou na linha de cima), e grave de novo. Cada parada já salva no
           arquivo. Em velocidade reduzida a música fica mais grave, mas os tempos são gravados certos.
         </p>
         <p>
@@ -612,8 +771,11 @@ export default function GravadorMapa({ musica }: { musica: MusicaJogo }) {
           ataque da guitarra mais próximo.
         </p>
         <p>
-          Com a música parada, arraste uma nota para cima ou para baixo para trocar a tecla dela. <kbd>Ctrl</kbd>+
-          <kbd>Z</kbd> desfaz.
+          Com a música parada, arraste uma nota: para os lados muda o tempo, para cima ou para baixo troca a
+          tecla. Pela pontinha direita, estica ou encolhe (vira nota longa). Encaixa nas 32 avos; segure{' '}
+          <kbd>Shift</kbd> para mover livre. Para selecionar várias, arraste um retângulo no espaço vazio entre as
+          notas ou use <kbd>Ctrl</kbd>+clique; arrastar uma selecionada leva todas juntas. <kbd>Delete</kbd> apaga as
+          selecionadas, <kbd>Esc</kbd> tira a seleção e <kbd>Ctrl</kbd>+<kbd>Z</kbd> desfaz.
         </p>
       </div>
     </div>

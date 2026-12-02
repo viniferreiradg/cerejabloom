@@ -2,9 +2,10 @@
 
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { salvarRecorde } from '@/app/(frontend)/game/actions'
 import { chavePlacar, TOPO, type Placar } from '@/lib/jogo/placar'
+import AberturaContra, { marcaDaAbertura } from './AberturaContra'
 import ClipeFundo from './ClipeFundo'
 import { assinarEntrada, modoEntrada, vigiarEntrada, type ModoEntrada } from './entrada'
 import { compartilhar, gerarCard, type DadosCard } from './compartilhar'
@@ -25,7 +26,7 @@ export type MusicaJogo = {
   base: string
   guitarra: string
   mapa: string
-  clipe?: string // id do vídeo no YouTube, tocado mudo no fundo
+  clipe?: string // vídeo em loop tocado mudo no fundo durante a partida
   fim?: number // segundo em que a partida acaba (sem ele, vai até o fim do áudio)
 }
 
@@ -34,7 +35,9 @@ export type FaixaJogo = { titulo: string; musica?: MusicaJogo }
 
 type Tela =
   | 'inicio'
+  | 'intro'
   | 'abertura'
+  | 'recordes'
   | 'musicas'
   | 'niveis'
   | 'carregando'
@@ -54,6 +57,23 @@ const NIVEIS: { id: Nivel; nome: string }[] = [
   { id: 'medio', nome: 'Médio' },
   { id: 'dificil', nome: 'Difícil' },
 ]
+
+// música zerada (chegou ao fim, em qualquer dificuldade): abre a próxima da lista, uma vez só
+const zerou = (slug: string) => `jogo:zerou:${slug}`
+
+// em desenvolvimento, ?tudo no endereço abre todas as músicas para testar
+const abrirTudo = () => process.env.NODE_ENV !== 'production' && new URLSearchParams(location.search).has('tudo')
+
+// a primeira música está sempre aberta; cada outra abre quando a anterior foi zerada
+function liberada(faixas: FaixaJogo[], i: number) {
+  if (!faixas[i].musica) return false
+  if (i === 0 || abrirTudo()) return true
+  const anterior = faixas[i - 1].musica
+  return !!anterior && !!ler(zerou(anterior.slug))
+}
+
+// já viu o dialog "me ensina / já sei jogar" (ele só aparece uma vez)
+const CONVITE_VISTO = 'jogo:convite-visto'
 
 function ler(chave: string) {
   try {
@@ -198,7 +218,15 @@ function TextoTreino({ estado, entrada, nivel }: { estado: EstadoTreino; entrada
 
 // ---------- dialog depois do carregando ----------
 
-function DialogoComoJogar({ subtitulo, ensinar, jogar }: { subtitulo: string; ensinar: () => void; jogar: () => void }) {
+function DialogoComoJogar({
+  subtitulo,
+  ensinar,
+  jogar,
+}: {
+  subtitulo: string
+  ensinar: () => void
+  jogar: () => void
+}) {
   const [marcado, setMarcado] = useState(0)
   const atual = useRef({ marcado, acoes: [ensinar, jogar] })
   useEffect(() => {
@@ -260,12 +288,23 @@ type ItemMenu = {
   aoMarcar?: () => void
   volta?: boolean // som de voltar em vez do de confirmar
   separado?: boolean // um respiro acima (ex.: "Voltar" depois da lista)
+  aoNegar?: () => void // tentou escolher uma opção bloqueada
+}
+
+// cadeado (pixelarticons, licença MIT: github.com/halfmage/pixelarticons)
+function Cadeado() {
+  return (
+    <svg className="jogo__cadeado" viewBox="0 0 24 24" fill="currentColor" aria-label="bloqueada" role="img">
+      <path d="M5 8h14v2H5zm0 12h14v2H5zM3 10h2v10H3zm16 0h2v10h-2zM7 4h2v4H7zm2-2h6v2H9zm6 2h2v4h-2z" />
+    </svg>
+  )
 }
 
 function confirmar(item: ItemMenu, el: HTMLElement | null) {
   if (item.bloqueado) {
     tocarSom('negado')
     negar(el)
+    item.aoNegar?.()
     return
   }
   tocarSom(item.volta ? 'voltar' : 'escolher')
@@ -285,7 +324,8 @@ function negar(el: HTMLElement | null) {
   )
 }
 
-function MenuRetro({ itens, inicial = 0 }: { itens: ItemMenu[]; inicial?: number }) {
+// `centro`: opções centralizadas, com a seta dos dois lados da marcada
+function MenuRetro({ itens, inicial = 0, centro }: { itens: ItemMenu[]; inicial?: number; centro?: boolean }) {
   const [marcado, setMarcado] = useState(inicial)
   const atual = useRef({ itens, marcado })
   const botoes = useRef<(HTMLButtonElement | null)[]>([])
@@ -319,7 +359,7 @@ function MenuRetro({ itens, inicial = 0 }: { itens: ItemMenu[]; inicial?: number
   }, [])
 
   return (
-    <ul className="jogo__menu">
+    <ul className={centro ? 'jogo__menu jogo__menu--centro' : 'jogo__menu'}>
       {itens.map((item, i) => (
         <li
           key={i}
@@ -350,10 +390,68 @@ function MenuRetro({ itens, inicial = 0 }: { itens: ItemMenu[]; inicial?: number
   )
 }
 
-function LogoPequeno() {
+// marca de cada versão: Cereja Tour (abertura padrão, antiga) e Cereja Hero (abertura Contra, a do /game)
+type Marca = { src: string; alt: string; width: number; height: number }
+const MARCA_TOUR: Marca = { src: '/jogo/titulo/logo.png', alt: 'Cereja Tour', width: 160, height: 89 }
+const MARCA_HERO: Marca = { src: '/jogo/titulo/logo-hero.png', alt: 'Cereja Hero', width: 1296, height: 743 }
+
+// a marca do fim da abertura do Contra encolhe e sobe até o lugar dela no menu. Ela começa
+// exatamente onde a abertura deixou a marca dela (mesma conta), então parece uma marca só.
+// a banda em cima da marca do menu, como no esboço: posição e largura em % da marca.
+// A marca fica na frente de todos.
+const BANDA_NA_MARCA = [
+  // medidas tiradas do esboço (marca de 760 × 437 px nele)
+  { img: 'baixista', w: 122, h: 140, x: -16.05, y: -40.96, largura: 45.1 },
+  { img: 'baterista', w: 85, h: 140, x: 17.1, y: -40.3, largura: 31.8 },
+  { img: 'tecladista', w: 61, h: 140, x: 49.7, y: -45.5, largura: 22.8 },
+  { img: 'vocalista', w: 88, h: 140, x: 70.8, y: -46.7, largura: 34.2 },
+]
+
+function MarcaChegando({ animar }: { animar: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const img = ref.current
+    const tela = img?.closest('.jogo')
+    if (!animar || !img || !tela || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const fim = img.getBoundingClientRect()
+    const area = tela.getBoundingClientRect()
+    const ini = marcaDaAbertura(area.width, area.height, MARCA_HERO.width / MARCA_HERO.height)
+    const s = ini.largura / fim.width
+    const dx = area.left + ini.x + ini.largura / 2 - (fim.left + fim.width / 2)
+    const dy = area.top + ini.y + ini.altura / 2 - (fim.top + fim.height / 2)
+    const anim = img.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${s})` }, { transform: 'none' }], {
+      duration: 900,
+      easing: 'cubic-bezier(0.45, 0, 0.2, 1)',
+      fill: 'backwards',
+    })
+    // sem cancelar, a segunda execução do efeito (modo estrito do React) media a marca já
+    // ampliada e criava por cima uma animação parada
+    return () => anim.cancel()
+  }, [animar])
+  // a marca e a banda andam juntas: a caixa tem o tamanho da marca, a banda sai por cima
+  return (
+    <div ref={ref} className="jogo__marca">
+      <Image className="jogo__marca-img" {...MARCA_HERO} alt={MARCA_HERO.alt} unoptimized priority />
+      {BANDA_NA_MARCA.map((b, i) => (
+        <Image
+          key={b.img}
+          className="jogo__banda"
+          src={`/jogo/abertura/${b.img}.png`}
+          alt=""
+          width={b.w}
+          height={b.h}
+          unoptimized
+          style={{ left: `${b.x}%`, top: `${b.y}%`, width: `${b.largura}%`, '--i': i } as React.CSSProperties}
+        />
+      ))}
+    </div>
+  )
+}
+
+function LogoPequeno({ marca }: { marca: Marca }) {
   return (
     <div className="jogo__logo jogo__logo--sm">
-      <Image src="/jogo/titulo/logo.png" alt="Cereja Tour" width={160} height={89} unoptimized />
+      <Image {...marca} alt={marca.alt} unoptimized />
     </div>
   )
 }
@@ -533,7 +631,16 @@ function GravarNome({
   )
 }
 
-export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo[]; placarInicial: Placar }) {
+export default function JogoRitmo({
+  faixas,
+  placarInicial,
+  abertura = 'padrao',
+}: {
+  faixas: FaixaJogo[]
+  placarInicial: Placar
+  // 'contra': abertura em homenagem a Contra: Hard Corps antes da tela de entrada
+  abertura?: 'padrao' | 'contra'
+}) {
   const router = useRouter()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const motorRef = useRef<MotorJogo | null>(null)
@@ -541,15 +648,28 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
   const [carregada, setCarregada] = useState<string | null>(null)
   const [falha, setFalha] = useState<string | null>(null)
   const [tela, setTela] = useState<Tela>('inicio')
+  const marca = abertura === 'contra' ? MARCA_HERO : MARCA_TOUR
+  const [tutorialDoMenu, setTutorialDoMenu] = useState(false) // tutorial aberto pelo menu, não pelo dialog
+  const [subindo, setSubindo] = useState(false) // opções do menu Contra subindo: tela sem rolagem
   const [chegada, setChegada] = useState(false) // logo entrando junto com a vinheta (só na 1ª vez)
   const [pausado, setPausado] = useState(false)
   const [nivelEscolhido, setNivel] = useState<Nivel | null>(null)
   const [ajusteEscolhido, setAjuste] = useState<number | null>(null)
   const [resultado, setResultado] = useState<Resultado | null>(null)
   const [novoRecorde, setNovoRecorde] = useState(false)
+  const [desbloqueou, setDesbloqueou] = useState<string | null>(null) // música aberta por esta partida
+  const usouCodigo = useRef(false) // partida encerrada pelo código secreto: mostra o desbloqueio de novo
   const [placar, setPlacar] = useState(placarInicial)
   const [nomeJogador, setNomeJogador] = useState('')
   const [avisoEnvio, setAvisoEnvio] = useState('')
+  // aviso de música bloqueada; `n` muda a cada tentativa para a animação repetir
+  const [avisoBloqueio, setAvisoBloqueio] = useState<{ texto: string; n: number; i: number } | null>(null)
+  // o aviso de música trancada some sozinho
+  useEffect(() => {
+    if (!avisoBloqueio) return
+    const some = setTimeout(() => setAvisoBloqueio(null), 2400)
+    return () => clearTimeout(some)
+  }, [avisoBloqueio])
   const [dialogo, setDialogo] = useState(false)
   const [previa, setPrevia] = useState<string | null>(null)
   const raizRef = useRef<HTMLDivElement>(null)
@@ -599,13 +719,22 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
       const antigo = Number(ler(chave)) || 0
       setNovoRecorde(r.pontos > antigo)
       if (r.pontos > antigo) gravar(chave, String(r.pontos))
+      // zerou pela primeira vez: a próxima música da lista abre
+      const i = faixas.findIndex((f) => f.musica?.slug === musica.slug)
+      const proxima = faixas[i + 1]
+      const fechada = proxima && !liberada(faixas, i + 1)
+      if (!ler(zerou(musica.slug))) gravar(zerou(musica.slug), '1')
+      const abriu = (fechada || usouCodigo.current) && liberada(faixas, i + 1)
+      usouCodigo.current = false
+      setDesbloqueou(abriu ? proxima.titulo : null)
+      if (abriu) tocarSom('escolher')
       setResultado(r)
       setNomeJogador('')
       setAvisoEnvio('')
       setDialogo(false)
       setTela('fim')
     }
-  }, [musica, nivel])
+  }, [musica, nivel, faixas])
 
   const jogar = (n: Nivel = nivel) => {
     if (!pronto) return
@@ -624,17 +753,24 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
     motorRef.current?.iniciarTreino(nivel, ajuste)
   }
 
-  // música -> dificuldade -> carregando (se precisar) -> dialog "me ensina / já sei jogar"
+  // música -> dificuldade -> carregando (se precisar) -> dialog "me ensina / já sei jogar".
+  // O dialog aparece uma única vez, como aviso de cookies: depois da escolha, vai direto à partida.
   const escolherNivel = (n: Nivel) => {
     motorRef.current?.destravar() // o som da partida é liberado aqui, no toque
     setNivel(n)
-    setTela(pronto ? 'convite' : 'carregando')
+    if (!pronto) setTela('carregando')
+    else if (ler(CONVITE_VISTO)) jogar(n)
+    else setTela('convite')
   }
 
   // terminou de carregar com a pessoa esperando: abre o dialog
   useEffect(() => {
     if (tela !== 'carregando' || !pronto) return
-    const abre = setTimeout(() => setTela('convite'), 400)
+    const abre = setTimeout(() => {
+      if (tutorialDoMenu) comecarTreino()
+      else if (ler(CONVITE_VISTO)) jogar()
+      else setTela('convite')
+    }, 400)
     return () => clearTimeout(abre)
   })
 
@@ -652,8 +788,20 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
   // "aperte qualquer tecla": o navegador só deixa tocar som depois de um toque ou tecla,
   // então a vinheta, a entrada do logo e a música dos menus começam aqui
   const comecar = () => {
+    if (abertura === 'contra') {
+      setTela('intro')
+      return
+    }
     musicaMenu(true, tocarVinheta())
     setChegada(true)
+    setTela('abertura')
+  }
+
+  // fim da abertura do Contra (ou pulada): tela de entrada com a música dos menus
+  const depoisDaIntro = () => {
+    musicaMenu(true)
+    setChegada(true)
+    setSubindo(true)
     setTela('abertura')
   }
 
@@ -670,6 +818,23 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
 
   useControleNosMenus(!EM_PARTIDA.includes(tela) || pausado)
 
+  // código secreto, só em desenvolvimento: digitar "cereja" na partida encerra a música
+  // (YOU ROCK!! e tela de resultado), para testar o fim sem tocar a música toda
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production' || tela !== 'jogando') return
+    let digitado = ''
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key.length !== 1) return
+      digitado = (digitado + e.key.toLowerCase()).slice(-6)
+      if (digitado === 'cereja') {
+        usouCodigo.current = true
+        motorRef.current?.pularParaOFim()
+      }
+    }
+    window.addEventListener('keydown', tecla)
+    return () => window.removeEventListener('keydown', tecla)
+  }, [tela])
+
   // música dos menus sai durante a partida e volta depois
   const telaAnterior = useRef(tela)
   useEffect(() => {
@@ -679,7 +844,19 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
     else if (EM_PARTIDA.includes(antes)) musicaMenu(true)
   }, [tela])
 
+  // "Tutorial" do menu: o treino usa a pista de uma música carregada, então carrega a primeira
+  const abrirTutorial = () => {
+    const m = faixas.find((f) => f.musica)?.musica
+    if (!m) return
+    motorRef.current?.destravar() // libera o som no toque
+    setTutorialDoMenu(true)
+    setMusica(m)
+    if (carregada === m.slug) comecarTreino()
+    else setTela('carregando')
+  }
+
   const escolherMusica = (m: MusicaJogo) => {
+    setTutorialDoMenu(false)
     setMusica(m)
     setTela('niveis')
   }
@@ -738,8 +915,14 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
   const inicialNivel = NIVEIS.findIndex((x) => x.id === nivel)
 
   return (
-    <div className="jogo" ref={raizRef}>
-      {musica?.clipe && <ClipeFundo id={musica.clipe} motor={motorRef} />}
+    // na versão Contra, as telas do menu ficam sobre o padrão de flores correndo
+    <div
+      className={
+        abertura === 'contra' && !EM_PARTIDA.includes(tela) && tela !== 'inicio' ? 'jogo jogo--contra' : 'jogo'
+      }
+      ref={raizRef}
+    >
+      {musica?.clipe && <ClipeFundo key={musica.clipe} src={musica.clipe} motor={motorRef} />}
       <canvas ref={canvasRef} className="jogo__palco" aria-label="Pista do jogo" />
 
       {tela === 'treino' && !pausado && (
@@ -768,11 +951,83 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
 
       {tela === 'inicio' && (
         <button type="button" className="jogo__tela jogo__comecar" onClick={comecar}>
+          {abertura === 'contra' && (
+            <span className="jogo__desafio">{px('Você aceita o desafio de se tornar um Cereja Hero?')}</span>
+          )}
           <span className="jogo__piscar">{entrada === 'toque' ? 'Toque na tela' : 'Aperte qualquer tecla'}</span>
         </button>
       )}
 
-      {tela === 'abertura' && (
+      {tela === 'intro' && <AberturaContra onFim={depoisDaIntro} />}
+
+      {tela === 'abertura' && abertura === 'contra' && (
+        <div
+          className={chegada ? `jogo__tela jogo__tela--pouso${subindo ? ' jogo__tela--subindo' : ''}` : 'jogo__tela'}
+        >
+          <h1 className="jogo__logo jogo__logo--lg">
+            <MarcaChegando animar={chegada} />
+          </h1>
+          {/* opções, créditos e Instagram sobem juntos de baixo da tela depois que a marca assenta */}
+          <div
+            className="jogo__base"
+            onAnimationEnd={(e) => {
+              // terminou a subida: a tela volta a poder rolar (em telas baixas)
+              if (e.target === e.currentTarget) setSubindo(false)
+            }}
+          >
+            <MenuRetro
+              centro
+              itens={[
+                {
+                  rotulo: 'Quero ser um Cereja Hero',
+                  escolher: () => {
+                    setChegada(false)
+                    setAvisoBloqueio(null)
+                    setTela('musicas')
+                  },
+                },
+                {
+                  rotulo: 'Recordes',
+                  escolher: () => {
+                    setChegada(false)
+                    setTela('recordes')
+                  },
+                },
+                {
+                  rotulo: 'Tutorial',
+                  escolher: () => {
+                    setChegada(false)
+                    abrirTutorial()
+                  },
+                },
+              ]}
+            />
+            <div className="jogo__assinatura">
+              <p className="jogo__creditos">
+                © {ANO} by <span>Cereja Bloom</span>
+              </p>
+              <a
+                className="jogo__instagram"
+                href="https://www.instagram.com/cerejabloom"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                @cerejabloom
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tela === 'recordes' && (
+        <div className="jogo__tela">
+          <LogoPequeno marca={marca} />
+          <PainelRecordes faixas={faixas} placar={placar} />
+          <MenuRetro itens={[{ rotulo: 'Voltar', volta: true, escolher: () => setTela('abertura') }]} />
+        </div>
+      )}
+
+      {tela === 'abertura' && abertura !== 'contra' && (
         <div
           className={
             chegada ? 'jogo__tela jogo__tela--abertura jogo__tela--chegada' : 'jogo__tela jogo__tela--abertura'
@@ -808,6 +1063,7 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
                   rotulo: 'New game',
                   escolher: () => {
                     setChegada(false)
+                    setAvisoBloqueio(null)
                     setTela('musicas')
                   },
                 },
@@ -823,20 +1079,33 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
 
       {tela === 'musicas' && (
         <div className="jogo__tela">
-          <LogoPequeno />
+          <LogoPequeno marca={marca} />
           <h2 className="jogo__titulo">{px('Escolha a música')}</h2>
           <MenuRetro
             itens={[
-              ...faixas.map((f) => ({
-                rotulo: f.musica ? (
+              ...faixas.map((f, i) => ({
+                rotulo: liberada(faixas, i) ? (
                   px(f.titulo)
                 ) : (
                   <>
-                    {px(f.titulo)} <small>bloqueada</small>
+                    {px(f.titulo)} <Cadeado />
+                    {/* caixinha ao lado da música, por cima do resto (não empurra a tela) */}
+                    {avisoBloqueio?.i === i && (
+                      <span key={avisoBloqueio.n} className="jogo__balao" role="status">
+                        {px(avisoBloqueio.texto)}
+                      </span>
+                    )}
                   </>
                 ),
-                bloqueado: !f.musica,
-                escolher: () => f.musica && escolherMusica(f.musica),
+                bloqueado: !liberada(faixas, i),
+                // cada música abre depois da anterior da lista
+                aoNegar: () =>
+                  setAvisoBloqueio((a) => ({
+                    texto: `Você precisa jogar ${faixas[i - 1]?.titulo ?? ''} primeiro`,
+                    n: (a?.n ?? 0) + 1,
+                    i,
+                  })),
+                escolher: () => f.musica && liberada(faixas, i) && escolherMusica(f.musica),
               })),
               {
                 rotulo: 'Voltar',
@@ -861,7 +1130,7 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
 
       {tela === 'niveis' && musica && (
         <div className="jogo__tela">
-          <LogoPequeno />
+          <LogoPequeno marca={marca} />
           <span className="jogo__subtitulo">{px(musica.titulo)}</span>
           <h2 className="jogo__titulo">Dificuldade</h2>
           <MenuRetro
@@ -916,7 +1185,7 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
 
       {tela === 'carregando' && musica && (
         <div className="jogo__tela">
-          <LogoPequeno />
+          <LogoPequeno marca={marca} />
           <span className="jogo__subtitulo">
             {px(`${musica.titulo} · ${NIVEIS.find((x) => x.id === nivel)!.nome}`)}
           </span>
@@ -927,7 +1196,7 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
               <MenuRetro
                 itens={[
                   { rotulo: 'Tentar de novo', escolher: tentarDeNovo },
-                  { rotulo: 'Voltar', volta: true, escolher: () => setTela('niveis') },
+                  { rotulo: 'Voltar', volta: true, escolher: () => setTela(tutorialDoMenu ? 'abertura' : 'niveis') },
                 ]}
               />
             </>
@@ -940,7 +1209,11 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
               <div className="jogo__barra" aria-hidden="true">
                 <span />
               </div>
-              <MenuRetro itens={[{ rotulo: 'Voltar', volta: true, escolher: () => setTela('niveis') }]} />
+              <MenuRetro
+                itens={[
+                  { rotulo: 'Voltar', volta: true, escolher: () => setTela(tutorialDoMenu ? 'abertura' : 'niveis') },
+                ]}
+              />
             </>
           )}
         </div>
@@ -949,20 +1222,35 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
       {tela === 'convite' && musica && (
         <DialogoComoJogar
           subtitulo={px(`${musica.titulo} · ${NIVEIS.find((x) => x.id === nivel)!.nome}`)}
-          ensinar={comecarTreino}
-          jogar={() => jogar()}
+          ensinar={() => {
+            gravar(CONVITE_VISTO, '1')
+            comecarTreino()
+          }}
+          jogar={() => {
+            gravar(CONVITE_VISTO, '1')
+            jogar()
+          }}
         />
       )}
 
       {tela === 'treinoFim' && (
         <div className="jogo__tela">
-          <LogoPequeno />
+          <LogoPequeno marca={marca} />
           <h2 className="jogo__titulo">Pronto!</h2>
           <p className="jogo__dica">{px('Se errar, a guitarra some. Acerte que ela volta.')}</p>
           <p className="jogo__dica">{px('Acertos seguidos aumentam o multiplicador de pontos.')}</p>
           <MenuRetro
             itens={[
-              { rotulo: 'Bora tocar!', escolher: () => jogar() },
+              // vindo do menu, ainda não escolheu música: vai escolher
+              tutorialDoMenu
+                ? {
+                    rotulo: 'Bora tocar!',
+                    escolher: () => {
+                      setTutorialDoMenu(false)
+                      setTela('musicas')
+                    },
+                  }
+                : { rotulo: 'Bora tocar!', escolher: () => jogar() },
               { rotulo: 'Ver de novo', escolher: comecarTreino },
             ]}
           />
@@ -1010,15 +1298,19 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
 
       {tela === 'fim' && resultado && musica && (
         <div className="jogo__tela">
-          <LogoPequeno />
+          <LogoPequeno marca={marca} />
           <span className="jogo__subtitulo">
             {px(`${musica.titulo} · ${NIVEIS.find((x) => x.id === nivel)!.nome}`)}
           </span>
-          <div className="jogo__conceito">{resultado.conceito}</div>
-          <p className="jogo__pontos">
-            {pontosNaTela.toLocaleString('pt-BR')}
-            {novoRecorde && <span className="jogo__recorde">Novo recorde!</span>}
-          </p>
+          {/* nota e pontuação lado a lado (no celular estreito, uma embaixo da outra) */}
+          <div className="jogo__nota">
+            <div className="jogo__conceito">{resultado.conceito}</div>
+            <p className="jogo__pontos">
+              <span className="jogo__placar">{pontosNaTela.toLocaleString('pt-BR')}</span>
+              {novoRecorde && <span className="jogo__recorde">Novo recorde!</span>}
+            </p>
+          </div>
+          {desbloqueou && <p className="jogo__desbloqueio">{px(`${desbloqueou} desbloqueada!`)}</p>}
           {resultado.pontos > 0 && (
             <GravarNome
               key={`${musica.slug}:${nivel}:${resultado.pontos}`}
@@ -1056,6 +1348,25 @@ export default function JogoRitmo({ faixas, placarInicial }: { faixas: FaixaJogo
           {!dialogo && (
             <MenuRetro
               itens={[
+                // a próxima música da lista, se já está aberta, na mesma dificuldade
+                ...(() => {
+                  const i = faixas.findIndex((f) => f.musica?.slug === musica.slug)
+                  const proxima = faixas[i + 1]?.musica
+                  if (!proxima || !liberada(faixas, i + 1)) return []
+                  return [
+                    {
+                      rotulo: px(`Jogar ${proxima.titulo}`),
+                      escolher: () => {
+                        motorRef.current?.sair()
+                        motorRef.current?.destravar() // libera o som no toque
+                        setPausado(false)
+                        setTutorialDoMenu(false)
+                        setMusica(proxima)
+                        setTela('carregando')
+                      },
+                    },
+                  ]
+                })(),
                 { rotulo: 'Jogar de novo', escolher: () => jogar() },
                 {
                   rotulo: 'Dificuldade',

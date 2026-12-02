@@ -53,7 +53,7 @@ export async function gerarCard(d: DadosCard, base: Element): Promise<Blob> {
     vinho: cssVar(document.documentElement, '--color-red-dark') || '#8f0b21',
   }
   await Promise.all([48, 64, 96, 320].map((t) => document.fonts.load(`${t}px ${fonte}`)))
-  const logo = await carregarImagem('/jogo/titulo/logo.png')
+  const logo = await carregarImagem('/jogo/titulo/logo-hero.png')
 
   const c = document.createElement('canvas')
   c.width = L
@@ -74,8 +74,8 @@ export async function gerarCard(d: DadosCard, base: Element): Promise<Blob> {
     g.fillRect(x, y, w, h)
   }
 
-  // logo ampliado sem suavizar (160 px → 960 px)
-  g.drawImage(logo, (L - 960) / 2, 170, 960, 534)
+  // marca Cereja Hero com 960 px de largura (proporção 1296 × 743)
+  g.drawImage(logo, (L - 960) / 2, 162, 960, 550)
 
   const texto = (t: string, y: number, tam: number, cor: string) => {
     g.font = `${tam}px ${fonte}`
@@ -114,8 +114,8 @@ export type ResultadoEnvio = 'compartilhado' | 'baixado' | 'cancelado'
 export async function compartilhar(d: DadosCard, card: Blob): Promise<ResultadoEnvio> {
   const link = linkDoCard(d)
   navigator.clipboard?.writeText(link).catch(() => {})
-  const arquivo = new File([card], 'cereja-tour.png', { type: 'image/png' })
-  const texto = `Fiz ${d.pontos.toLocaleString('pt-BR')} pontos em ${d.musica} (${d.nomeNivel}) no Cereja Tour! Eu desafio você a tocar: ${link}`
+  const arquivo = new File([card], 'cereja-hero.png', { type: 'image/png' })
+  const texto = `Fiz ${d.pontos.toLocaleString('pt-BR')} pontos em ${d.musica} (${d.nomeNivel}) no Cereja Hero! Eu desafio você a tocar: ${link}`
 
   if (navigator.canShare?.({ files: [arquivo] })) {
     try {
@@ -128,7 +128,7 @@ export async function compartilhar(d: DadosCard, card: Blob): Promise<ResultadoE
   // computador (ou navegador sem compartilhar arquivo): baixa a imagem
   const a = document.createElement('a')
   a.href = URL.createObjectURL(card)
-  a.download = 'cereja-tour.png'
+  a.download = 'cereja-hero.png'
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
   return 'baixado'

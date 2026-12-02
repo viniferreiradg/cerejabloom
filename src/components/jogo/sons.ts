@@ -188,3 +188,89 @@ export function musicaMenu(ligar: boolean, atraso = 0) {
     }, 700)
   }
 }
+
+// ---------- efeitos da abertura (homenagem a Contra: Hard Corps) ----------
+
+function ruido(c: AudioContext, dur: number, granulado = 1) {
+  const buf = c.createBuffer(1, Math.floor(c.sampleRate * dur), c.sampleRate)
+  const d = buf.getChannelData(0)
+  let v = 0
+  for (let i = 0; i < d.length; i++) {
+    if (i % granulado === 0) v = Math.random() * 2 - 1
+    d[i] = v
+  }
+  const r = c.createBufferSource()
+  r.buffer = buf
+  return r
+}
+
+// integrante cruzando a tela: o efeito feito pela banda, no estilo da abertura do Contra
+const SOM_CHEGADA = '/jogo/abertura/chegada.m4a'
+let chegada: Promise<AudioBuffer | null> | null = null
+
+// baixa e decodifica o som antes da abertura começar, para tocar sem atraso
+export function prepararRasante() {
+  const c = obterCtx()
+  if (!c) return
+  chegada ??= fetch(SOM_CHEGADA)
+    .then((r) => r.arrayBuffer())
+    .then((b) => c.decodeAudioData(b))
+    .catch(() => null)
+}
+
+export function somRasante() {
+  const c = obterCtx()
+  if (!c) return
+  prepararRasante()
+  chegada?.then((buf) => {
+    if (!buf) return
+    const f = c.createBufferSource()
+    f.buffer = buf
+    f.connect(c.destination)
+    f.start()
+  })
+}
+
+// a tela estourando em branco: ruído que sobe
+export function somClarao() {
+  const c = obterCtx()
+  if (!c) return
+  const t = c.currentTime
+  const r = ruido(c, 0.65, 4)
+  const f = c.createBiquadFilter()
+  f.type = 'lowpass'
+  f.frequency.setValueAtTime(300, t)
+  f.frequency.exponentialRampToValueAtTime(6000, t + 0.6)
+  const g = c.createGain()
+  g.gain.setValueAtTime(0.0001, t)
+  g.gain.exponentialRampToValueAtTime(0.3, t + 0.55)
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.65)
+  r.connect(f).connect(g).connect(c.destination)
+  r.start(t)
+}
+
+// a marca chegando: estrondo grave e um chiado de interferência que vai acalmando
+export function somImpacto() {
+  const c = obterCtx()
+  if (!c) return
+  const t = c.currentTime
+  const boom = c.createOscillator()
+  boom.type = 'square'
+  boom.frequency.setValueAtTime(120, t)
+  boom.frequency.exponentialRampToValueAtTime(35, t + 0.9)
+  const gb = c.createGain()
+  gb.gain.setValueAtTime(0.4, t)
+  gb.gain.exponentialRampToValueAtTime(0.001, t + 1)
+  boom.connect(gb).connect(c.destination)
+  boom.start(t)
+  boom.stop(t + 1)
+  const r = ruido(c, 2.2, 30)
+  const f = c.createBiquadFilter()
+  f.type = 'bandpass'
+  f.frequency.value = 1200
+  const g = c.createGain()
+  g.gain.setValueAtTime(0.18, t)
+  g.gain.exponentialRampToValueAtTime(0.001, t + 2.2)
+  r.connect(f).connect(g).connect(c.destination)
+  r.start(t)
+}

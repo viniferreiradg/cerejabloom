@@ -106,6 +106,7 @@ export class MotorJogo {
   private mapa: Mapa | null = null
   private fim: number | null = null // segundo da música em que a partida acaba
   private festa: number | null = null // momento em que começou o "YOU ROCK!!"
+  private atalhoFim = false // código secreto: encerra a música agora (só em desenvolvimento)
   private ganhoBase: GainNode | null = null
   private nivel: Nivel = 'medio'
   // a pista tem sempre 5 colunas; nos níveis mais fáceis as notas só usam as primeiras
@@ -622,7 +623,7 @@ export class MotorJogo {
       if (!pendentes && t > tr.fimEtapa) this.avaliarEtapa(t)
       return
     }
-    if (this.festa === null && t > this.duracaoJogo()) this.comemorar(t)
+    if (this.festa === null && (t > this.duracaoJogo() || this.atalhoFim)) this.comemorar(t)
     if (this.festa !== null && t - this.festa > FESTA) this.terminar()
   }
 
@@ -631,7 +632,13 @@ export class MotorJogo {
   }
 
   // fim da música: "YOU ROCK!!", explosão, a música vai sumindo e depois vem a pontuação
+  // código secreto "cereja": pula para o "YOU ROCK!!" e a tela de resultado, para testar
+  pularParaOFim() {
+    if (this.rodando && !this.treino && this.festa === null) this.atalhoFim = true
+  }
+
   private comemorar(t: number) {
+    this.atalhoFim = false
     this.festa = t
     this.pressionadas.fill(false)
     for (const n of this.notas) n.segurando = false

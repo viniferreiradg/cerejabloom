@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
     return [
       // o jogo nasceu em /jogo; o endereço ficou /game
       { source: '/jogo', destination: '/game', permanent: true },
+      // a abertura nova foi testada em /game2 antes de virar a oficial
+      { source: '/game2', destination: '/game', permanent: false },
       {
         source: '/mar-de-marmara',
         destination: 'https://ditto.fm/mar-de-marmara',

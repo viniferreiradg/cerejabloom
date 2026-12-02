@@ -869,6 +869,9 @@ p {
 .jogo__clipe {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover; /* cobre a tela toda, cortando as sobras */
   opacity: 0;
   pointer-events: none;
   transition: opacity 1s ease;
@@ -876,17 +879,6 @@ p {
 
 .jogo__clipe[data-ativo='true'] {
   opacity: 0.1;
-}
-
-.jogo__clipe iframe {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(100vw, 177.78vh);
-  height: max(56.25vw, 100vh);
-  border: 0;
-  /* ampliado para empurrar para fora da tela o título e os botões que o YouTube põe nas bordas */
-  transform: translate(-50%, -50%) scale(1.3);
 }
 
 /* a pista é desenhada em baixa resolução e ampliada sem suavizar */
@@ -903,6 +895,162 @@ p {
 .jogo__palco--suave {
   image-rendering: auto;
   pointer-events: none;
+}
+
+/* abertura em homenagem a Contra: Hard Corps, por cima de tudo */
+.jogo__intro {
+  z-index: 3;
+  background: #000;
+  cursor: pointer;
+}
+
+/* versão Contra: menus sobre o padrão de flores da abertura, correndo na diagonal.
+   O ladrilho tem 32 das 224 linhas da tela, como no canvas da abertura */
+.jogo--contra {
+  --ladrilho: calc(100dvh / 7);
+  background: url('/jogo/abertura/padrao.png') 0 0 / var(--ladrilho) var(--ladrilho) repeat #1b1430;
+  image-rendering: pixelated;
+  animation: jogo-padrao 5.33s steps(64) infinite;
+}
+
+.jogo--contra .jogo__tela:not(.jogo__tela--sobre) {
+  background: none;
+}
+
+/* a tabela não fica sobre as flores, para dar para ler */
+.jogo--contra .jogo__recordes {
+  background: #1b1430;
+}
+
+@keyframes jogo-padrao {
+  to {
+    background-position: calc(var(--ladrilho) * -2) calc(var(--ladrilho) * -1);
+  }
+}
+
+/* com o prefixo .jogo--contra para valer sobre as regras gerais do menu, que vêm depois */
+.jogo--contra .jogo__logo--lg .jogo__marca-img {
+  /* a caixa tem o tamanho exato da marca (proporção 1296 × 743), para a animação medir certo */
+  width: var(--marca-largura);
+  height: auto;
+  animation: none;
+}
+
+/* marca do menu com a banda em cima; a caixa tem o tamanho da marca */
+.jogo--contra .jogo__marca {
+  --marca-largura: min(640px, 80vw, 60vh);
+  position: relative;
+  display: inline-block;
+  margin-top: calc(var(--marca-largura) * 0.27); /* espaço para a banda, que sai por cima da marca */
+}
+
+.jogo--contra .jogo__marca-img {
+  position: relative;
+  z-index: 1; /* a marca fica na frente de toda a banda */
+}
+
+.jogo--contra .jogo__logo--lg .jogo__banda {
+  position: absolute;
+  z-index: 0;
+  max-width: none;
+  max-height: none;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+/* chegando da abertura: a banda sobe de trás da marca enquanto ela encolhe, um de cada vez */
+.jogo--contra .jogo__tela--pouso .jogo__banda {
+  animation: jogo-banda 0.6s cubic-bezier(0.22, 1, 0.36, 1) calc(0.35s + var(--i) * 0.08s) both;
+}
+
+@keyframes jogo-banda {
+  from {
+    opacity: 0;
+    transform: translateY(35%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* a marca vem do fim da abertura (sem cortina) e as opções aparecem depois que ela assenta */
+.jogo--contra .jogo__tela--pouso {
+  animation: none;
+}
+
+/* sem barra de rolagem enquanto as opções sobem de fora da tela */
+.jogo--contra .jogo__tela--subindo {
+  overflow: hidden;
+}
+
+/* tela 2: opções, créditos e Instagram juntos, subindo de baixo da tela */
+/* dois grupos: as opções e, bem separada, a assinatura (créditos + Instagram) colada */
+.jogo--contra .jogo__base {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(2rem, 8vh, 4.5rem);
+}
+
+.jogo--contra .jogo__assinatura {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.jogo--contra .jogo__tela--pouso .jogo__base {
+  animation: jogo-subir 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.55s both;
+}
+
+.jogo--contra .jogo__tela--pouso .jogo__item {
+  animation: none;
+}
+
+.jogo--contra .jogo__instagram {
+  font-size: 0.85em;
+  color: var(--color-rose);
+  text-decoration: none;
+}
+
+.jogo--contra .jogo__instagram:hover,
+.jogo--contra .jogo__instagram:focus-visible {
+  color: var(--color-mustard);
+}
+
+@keyframes jogo-subir {
+  from {
+    transform: translateY(100vh);
+  }
+  to {
+    transform: none;
+  }
+}
+
+/* menu centralizado: a marcada acende com uma seta de cada lado */
+.jogo--contra .jogo__menu--centro {
+  align-items: center;
+}
+
+.jogo--contra .jogo__menu--centro .jogo__opcao {
+  padding-inline: 2rem;
+  text-align: center;
+}
+
+.jogo--contra .jogo__menu--centro .jogo__opcao[aria-current="true"] {
+  transform: none;
+}
+
+.jogo--contra .jogo__menu--centro .jogo__opcao[aria-current="true"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0.5rem;
+  border: 0.4em solid transparent;
+  border-right: 0.55em solid var(--color-mustard);
+  transform: translateY(-50%);
+  animation: jogo-piscar 1s steps(1) infinite;
 }
 
 /* camada dos textos, por cima de tudo, em pixel e sem pegar os toques */
@@ -1128,6 +1276,58 @@ p {
   color: var(--fg-muted);
 }
 
+.jogo__cadeado {
+  width: 1em;
+  height: 1em;
+  margin-left: 0.4em;
+  vertical-align: -0.1em;
+}
+
+.jogo__aviso {
+  color: var(--color-rose);
+}
+
+/* caixinha do aviso de música trancada: ao lado da opção, aparece e some sozinha */
+.jogo__balao {
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  z-index: 1;
+  width: max-content;
+  max-width: min(22rem, 70vw);
+  margin-left: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 2px solid var(--color-rose);
+  background: var(--color-black);
+  font-size: 0.75em;
+  line-height: 1.5;
+  text-align: left;
+  color: var(--color-rose);
+  pointer-events: none;
+  transform: translateY(-50%);
+  animation: jogo-balao 2.4s steps(1) both;
+}
+
+/* no celular não cabe ao lado: fica por cima da própria opção */
+@media (max-width: 700px) {
+  .jogo__balao {
+    left: 50%;
+    margin-left: 0;
+    text-align: center;
+    transform: translate(-50%, -50%);
+  }
+}
+
+@keyframes jogo-balao {
+  0%,
+  92% {
+    visibility: visible;
+  }
+  100% {
+    visibility: hidden;
+  }
+}
+
 .jogo__opcao small {
   margin-left: 0.5rem;
   font-size: 0.65em;
@@ -1220,18 +1420,47 @@ p {
   animation: jogo-carimbo 0.4s steps(4, jump-none) 0.25s both;
 }
 
+/* nota (letra) e pontuação lado a lado; quebra para baixo se não couber */
+.jogo__nota {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem clamp(1rem, 4vw, 2.5rem);
+}
+
 .jogo__pontos {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.75rem;
   margin: 0;
   font-size: clamp(1.1rem, 4vw, 1.6rem);
 }
 
+/* pontuação grande num quadro de borda pixelada, como a tabela de recordes */
+.jogo__placar {
+  padding: 0.55em 0.7em 0.45em;
+  font-size: clamp(1.5rem, 6.5vw, 2.6rem);
+  line-height: 1;
+  color: var(--color-cream);
+  box-shadow:
+    0 -4px 0 0 var(--color-mustard),
+    0 4px 0 0 var(--color-mustard),
+    -4px 0 0 0 var(--color-mustard),
+    4px 0 0 0 var(--color-mustard);
+}
+
 .jogo__recorde {
-  font-size: 0.5em;
+  font-size: 0.55em;
   color: var(--color-mustard);
+  animation: jogo-piscar 0.8s steps(1) infinite;
+}
+
+/* aviso de música aberta ao zerar a anterior */
+.jogo__desbloqueio {
+  margin: 0;
+  color: var(--color-rose);
   animation: jogo-piscar 0.8s steps(1) infinite;
 }
 
@@ -1262,6 +1491,15 @@ p {
   width: 100%;
   border: 0;
   cursor: pointer;
+  /* aparece já inteira: com a cortina, o fundo avermelhado do jogo aparecia por trás ao carregar */
+  animation: none;
+}
+
+/* frase fixa da tela de entrada do /game2, acima do "aperte qualquer tecla" */
+.jogo__desafio {
+  max-width: 32ch;
+  color: var(--color-mustard);
+  text-wrap: balance;
 }
 
 .jogo__piscar {
@@ -1404,6 +1642,8 @@ p {
 
 .jogo__nome-linha {
   display: flex;
+  flex-wrap: wrap; /* em tela estreita o "Salvar" desce para baixo do campo */
+  justify-content: center;
   gap: 0.75rem;
 }
 
@@ -1414,6 +1654,8 @@ p {
   background: var(--color-charcoal);
   box-shadow: inset 0 -3px 0 0 var(--color-cream);
   font: inherit;
+  /* o iPhone dá zoom em campo de texto com letra menor que 16px */
+  font-size: max(16px, 1em);
   color: var(--color-cream);
   text-transform: uppercase;
   caret-color: var(--color-mustard);
@@ -1736,6 +1978,26 @@ p {
   max-width: var(--container);
   margin: 0 auto;
   padding: 1.5rem var(--gutter) 3rem;
+}
+
+/* troca de música no gravador */
+.gravador__musicas {
+  display: flex;
+  gap: 1rem;
+  max-width: var(--container);
+  margin: 0 auto;
+  padding: 1rem var(--gutter) 0;
+  font-size: 0.85rem;
+}
+
+.gravador__musicas a {
+  color: var(--fg-muted);
+  text-decoration: none;
+}
+
+.gravador__musicas a[aria-current] {
+  color: var(--color-cream);
+  text-decoration: underline;
 }
 
 .gravador__topo {
