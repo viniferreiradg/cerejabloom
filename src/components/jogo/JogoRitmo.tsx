@@ -35,7 +35,7 @@ export type MusicaJogo = {
 }
 
 // música da lista; sem `musica` ela aparece bloqueada
-export type FaixaJogo = { titulo: string; musica?: MusicaJogo }
+export type FaixaJogo = { titulo: string; capa?: string; musica?: MusicaJogo }
 
 type Tela =
   | 'inicio'
@@ -80,6 +80,7 @@ function liberada(faixas: FaixaJogo[], i: number) {
 // ---------- créditos ----------
 const CREDITOS: { funcao: string; nome: string }[] = [
   { funcao: 'Produtor, designer e programador', nome: 'Vini Ferreira' },
+  { funcao: 'Baterista', nome: 'Vini Ferreira' },
   { funcao: 'Vocalista', nome: 'Chovvve' },
   { funcao: 'Baixista', nome: 'Franciellen Berto' },
   { funcao: 'Tecladista', nome: 'Hyuri de Souza' },
@@ -92,26 +93,16 @@ const IMAGENS_DOS_CLIPES = ['Vitor Lopes - Arca Films', 'Wally Moraes - Lara Dec
 // jogável vem o final, com o convite. O final aparece sozinho uma vez e depois fica no menu.
 const VAGA_VISTA = 'jogo:vaga-vista'
 const INSTAGRAM_DIRECT = 'https://ig.me/m/cerejabloom'
-// quem fala depois de cada música zerada (a entrada é do baterista e o final, da vocalista).
-// Cada vez sai uma frase sorteada entre as do integrante.
-const FALAS: { quem: Integrante; textos: string[] }[] = [
-  {
-    quem: 'baixista',
-    textos: [
-      'Peraí... você toca guitarra de verdade?',
-      'Opa! Essa mão aí já tocou numa guitarra de verdade?',
-      'Calma... de onde saiu esse guitarrista?',
-      'Hmm... você manda bem. Tem banda?',
-    ],
-  },
-  {
-    quem: 'tecladista',
-    textos: [
-      'Tamo de olho em você! A vaga de guitarrista continua aberta...',
-      'Ó, a vaga de guitarrista não vai ficar aberta pra sempre...',
-      'Tô vendo tudo daqui. Mais uma dessa e a gente conversa.',
-    ],
-  },
+// o que é dito depois de cada música zerada (uma frase sorteada quando há mais de uma). Quem
+// fala é sorteado, ver useIntegrante.
+const DESAFIO = ['Você aceita o desafio de se tornar um Cereja Hero?']
+const FALAS: string[][] = [
+  ['Muito bom! Termine as outras 2 músicas e você vai ganhar um prêmio no final!'],
+  [
+    'Tamo de olho em você! A vaga de guitarrista continua aberta...',
+    'Ó, a vaga de guitarrista não vai ficar aberta pra sempre...',
+    'Tô vendo tudo daqui. Mais uma dessa e a gente conversa.',
+  ],
 ]
 
 // índice da última música que já dá para jogar (o final vem depois dela)
@@ -624,10 +615,31 @@ function Retrato({ src, virar }: { src: string; virar?: boolean }) {
   )
 }
 
+// cada aparição (0 = entrada, 1 = depois da 1ª música, 2 = depois da 2ª) é de um integrante,
+// sorteado a cada visita e sem repetir: são três aparições, então um dos quatro fica de fora.
+// No servidor a ordem é fixa; o sorteio entra depois da hidratação.
+const ELENCO: Integrante[] = ['baterista', 'baixista', 'tecladista', 'vocalista']
+let sorteados: Integrante[] | null = null
+function sortearElenco() {
+  if (!sorteados) {
+    sorteados = [...ELENCO]
+    for (let i = sorteados.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[sorteados[i], sorteados[j]] = [sorteados[j], sorteados[i]]
+    }
+  }
+  return sorteados
+}
+const semMudanca = () => () => {}
+function useIntegrante(aparicao: number) {
+  return useSyncExternalStore(semMudanca, sortearElenco, () => ELENCO)[aparicao % ELENCO.length]
+}
+
 // fala com a frase sorteada uma vez, quando a caixa aparece
-function FalaSorteada({ quem, textos, atraso }: { quem: Integrante; textos: string[]; atraso?: number }) {
+function FalaSorteada({ aparicao, textos, atraso }: { aparicao: number; textos: string[]; atraso?: number }) {
+  const quem = useIntegrante(aparicao)
   const [texto] = useState(() => textos[Math.floor(Math.random() * textos.length)])
-  return <Fala quem={quem} texto={px(texto)} atraso={atraso} />
+  return <Fala key={quem} quem={quem} texto={px(texto)} atraso={atraso} />
 }
 
 function Fala({ quem, texto, atraso = 0.6 }: { quem: Integrante; texto: string; atraso?: number }) {
@@ -1233,9 +1245,9 @@ export default function JogoRitmo({
         <button type="button" className="jogo__tela jogo__comecar" onClick={comecar}>
           {abertura === 'contra' &&
             (recrutamento ? (
-              <Fala quem="baterista" texto={px('Você aceita o desafio de se tornar um Cereja Hero?')} atraso={0.2} />
+              <FalaSorteada aparicao={0} textos={DESAFIO} atraso={0.2} />
             ) : (
-              <span className="jogo__desafio">{px('Você aceita o desafio de se tornar um Cereja Hero?')}</span>
+              <span className="jogo__desafio">{px(DESAFIO[0])}</span>
             ))}
           <span className="jogo__piscar">{entrada === 'toque' ? 'Toque na tela' : 'Aperte qualquer tecla'}</span>
         </button>
@@ -1247,9 +1259,9 @@ export default function JogoRitmo({
         <div
           className={chegada ? `jogo__tela jogo__tela--pouso${subindo ? ' jogo__tela--subindo' : ''}` : 'jogo__tela'}
         >
-          <h1 className="jogo__logo jogo__logo--lg">
+          <div className="jogo__logo jogo__logo--lg">
             <MarcaChegando animar={chegada} />
-          </h1>
+          </div>
           {/* opções, créditos e Instagram sobem juntos de baixo da tela depois que a marca assenta */}
           <div
             className="jogo__base"
@@ -1366,7 +1378,7 @@ export default function JogoRitmo({
           <div className="jogo__coluna">
             {/* as duas palavras entram no ritmo da vinheta: CEREJA pela esquerda, TOUR pela
                 direita, depois um brilho passa pela marca e ela dá uma tremidinha */}
-            <h1 className="jogo__logo jogo__logo--palavras">
+            <div className="jogo__logo jogo__logo--palavras">
               <Image
                 className="jogo__palavra jogo__palavra--esquerda"
                 src="/jogo/titulo/logo_cereja.png"
@@ -1386,7 +1398,7 @@ export default function JogoRitmo({
                 priority
               />
               <span className="jogo__brilho" aria-hidden="true" />
-            </h1>
+            </div>
             <MenuRetro
               itens={[
                 {
@@ -1414,18 +1426,24 @@ export default function JogoRitmo({
           <MenuRetro
             itens={[
               ...faixas.map((f, i) => ({
-                rotulo: liberada(faixas, i) ? (
-                  px(f.titulo)
-                ) : (
-                  <>
-                    {px(f.titulo)} <Cadeado />
+                rotulo: (
+                  <span className="jogo__faixa">
+                    {/* capa do single; trancada, fica escura e borrada com o cadeado por cima */}
+                    {f.capa && (
+                      <span className={liberada(faixas, i) ? 'jogo__capa' : 'jogo__capa jogo__capa--bloqueada'}>
+                        <ImagemPng className="jogo__capa-img" src={f.capa} alt="" width={240} height={240} unoptimized />
+                        {!liberada(faixas, i) && <Cadeado />}
+                      </span>
+                    )}
+                    {px(f.titulo)}
+                    {!liberada(faixas, i) && !f.capa && <Cadeado />}
                     {/* caixinha ao lado da música, por cima do resto (não empurra a tela) */}
-                    {avisoBloqueio?.i === i && (
+                    {!liberada(faixas, i) && avisoBloqueio?.i === i && (
                       <span key={avisoBloqueio.n} className="jogo__balao" role="status">
                         {px(avisoBloqueio.texto)}
                       </span>
                     )}
-                  </>
+                  </span>
                 ),
                 bloqueado: !liberada(faixas, i),
                 // cada música abre depois da anterior da lista
@@ -1678,9 +1696,9 @@ export default function JogoRitmo({
             (() => {
               // um integrante fala depois de cada música zerada antes da última
               const i = faixas.findIndex((f) => f.musica?.slug === musica.slug)
-              const fala = i < ultimaJogavel(faixas) ? FALAS[i] : undefined
-              if (!fala) return null
-              return <FalaSorteada key={musica.slug} quem={fala.quem} textos={fala.textos} />
+              const textos = i < ultimaJogavel(faixas) ? FALAS[i] : undefined
+              if (!textos) return null
+              return <FalaSorteada key={musica.slug} aparicao={i + 1} textos={textos} />
             })()}
           {resultado.pontos > 0 && (
             <GravarNome

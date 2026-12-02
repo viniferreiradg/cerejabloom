@@ -1285,6 +1285,51 @@ p {
   vertical-align: -0.1em;
 }
 
+/* música do menu com a capa do single ao lado */
+.jogo__faixa {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.jogo__capa {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: clamp(3rem, 10vh, 4.75rem);
+  aspect-ratio: 1;
+  overflow: hidden;
+}
+
+.jogo__capa-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* trancada: a capa escura e borrada (só a cor aparece), moldura apagada e o cadeado */
+.jogo__capa--bloqueada {
+  border: 0.25rem solid var(--fg-muted);
+}
+
+.jogo__capa--bloqueada .jogo__capa-img {
+  filter: blur(6px) brightness(0.45) saturate(0.7);
+  transform: scale(1.5);
+}
+
+.jogo__capa--bloqueada .jogo__cadeado {
+  position: absolute;
+  width: 45%;
+  height: 45%;
+  margin: 0;
+  color: var(--fg-muted);
+}
+
+.jogo__opcao[aria-disabled="true"] .jogo__faixa {
+  color: var(--fg-muted);
+}
+
 .jogo__aviso {
   color: var(--color-rose);
 }

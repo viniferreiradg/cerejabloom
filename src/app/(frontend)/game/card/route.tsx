@@ -4,24 +4,30 @@ import { ImageResponse } from 'next/og'
 import { lerCompartilhado } from '@/lib/jogo/compartilhado'
 
 // Imagem da prévia do link compartilhado (WhatsApp, Instagram, etc.): a pontuação
-// de quem mandou, com o logo do jogo e a fonte pixel. 1200×630, o tamanho padrão de prévia.
+// de quem mandou sobre a base com fundo, marca e banda. 1200×630, o tamanho padrão de prévia.
 
-const PRETO = '#1c1b1a'
 const CREME = '#f9f8ed'
 const MOSTARDA = '#e0a23c'
 const ROSA = '#de6c85'
-const VERMELHO = '#e8112f'
-const VINHO = '#8f0b21'
+const AZUL = '#3a49a7'
+const ESCURO = '#1b1430' // o escuro do fundo de flores
 
-// o logo vem do disco (buscar pela URL do próprio site falha atrás do proxy da hospedagem);
-// marca Cereja Hero em resolução cheia (ampliada sem suavizar pela própria imagem)
-let logo: Promise<string> | null = null
-function lerLogo() {
-  logo ??= fs
-    .readFile(path.join(process.cwd(), 'public/jogo/titulo/logo-hero.png'))
-    .then((b) => `data:image/png;base64,${b.toString('base64')}`)
-  return logo
+// as imagens vêm do disco (buscar pela URL do próprio site falha atrás do proxy da
+// hospedagem); são feitas por seed-assets/jogo/montar-cards.py
+const imagens = new Map<string, Promise<Buffer>>()
+function lerImagem(nome: string) {
+  let p = imagens.get(nome)
+  if (!p) {
+    p = fs.readFile(path.join(process.cwd(), 'public/jogo', nome))
+    imagens.set(nome, p)
+  }
+  return p
 }
+
+// nota branca com contorno azul, como a marca: cópias azuis em volta (o gerador da imagem só
+// aceita uma sombra por texto)
+const CONTORNO = [-6, 0, 6, 13].flatMap((x) => [-6, 0, 6, 13].map((y) => [x, y]))
+const sombra = (tam: number) => `${tam / 8}px ${tam / 8}px 0 ${ESCURO}`
 
 // fonte pixel (Press Start 2P, do Google Fonts), baixada uma vez e guardada
 let fonte: Promise<ArrayBuffer | null> | null = null
@@ -42,44 +48,54 @@ const px = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase
 
 export async function GET(req: Request) {
   const d = lerCompartilhado(new URL(req.url).searchParams)
-  const [imgLogo, dadosFonte] = await Promise.all([lerLogo(), lerFonte()])
+  // sem pontuação válida, a prévia do jogo
+  if (!d) {
+    return new Response(new Uint8Array(await lerImagem('og-2.png')), { headers: { 'Content-Type': 'image/png' } })
+  }
+  const [base, dadosFonte] = await Promise.all([lerImagem('card-previa.png'), lerFonte()])
 
   return new ImageResponse(
     (
       <div
         style={{
+          position: 'relative',
           width: '100%',
           height: '100%',
           display: 'flex',
+          flexDirection: 'column',
           alignItems: 'center',
-          justifyContent: 'center',
-          gap: 56,
-          background: PRETO,
-          border: `12px solid ${VINHO}`,
+          paddingTop: 386,
           color: CREME,
           fontFamily: dadosFonte ? 'Pixel' : 'sans-serif',
+          lineHeight: 1,
         }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={imgLogo} width={512} height={293} alt="" />
-        {d ? (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
-            <div style={{ fontSize: 20, color: ROSA }}>{px(`${d.musica} · ${d.nivel}`)}</div>
-            {d.conceito && (
-              <div style={{ fontSize: 150, color: VERMELHO, textShadow: `10px 10px 0 ${VINHO}`, lineHeight: 1 }}>
-                {d.conceito}
-              </div>
-            )}
-            <div style={{ fontSize: 48 }}>{d.pontos.toLocaleString('pt-BR')}</div>
-            {d.nome && <div style={{ fontSize: 28, color: MOSTARDA }}>{d.nome}</div>}
-            <div style={{ fontSize: 18, marginTop: 12 }}>{px('Eu desafio você a tocar!')}</div>
+        <img
+          src={`data:image/png;base64,${base.toString('base64')}`}
+          width={1200}
+          height={630}
+          alt=""
+          style={{ position: 'absolute', top: 0, left: 0 }}
+        />
+        <div style={{ fontSize: 24, color: ROSA, textShadow: sombra(24) }}>{px(`${d.musica} - ${d.nivel}`)}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 48, height: 112, marginTop: 32 }}>
+          {d.conceito && (
+            <div style={{ position: 'relative', display: 'flex', fontSize: 104 }}>
+              {CONTORNO.map(([x, y]) => (
+                <div key={`${x}:${y}`} style={{ position: 'absolute', left: x, top: y, color: AZUL }}>
+                  {d.conceito}
+                </div>
+              ))}
+              <div style={{ position: 'relative' }}>{d.conceito}</div>
+            </div>
+          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div style={{ fontSize: 64, textShadow: sombra(64) }}>{d.pontos.toLocaleString('pt-BR')}</div>
+            {d.nome && <div style={{ fontSize: 32, color: MOSTARDA, textShadow: sombra(32) }}>{d.nome}</div>}
           </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, fontSize: 22 }}>
-            <div style={{ color: MOSTARDA }}>O JOGO DE RITMO</div>
-            <div>DA CEREJA BLOOM</div>
-          </div>
-        )}
+        </div>
+        <div style={{ fontSize: 24, marginTop: 34, textShadow: sombra(24) }}>{px('Eu desafio você a tocar!')}</div>
       </div>
     ),
     {

@@ -4,6 +4,7 @@ import type { FaixaJogo } from '@/components/jogo/JogoRitmo'
 export const FAIXAS: FaixaJogo[] = [
   {
     titulo: 'Mar de Mármara',
+    capa: '/jogo/mar-de-marmara/capa.png',
     musica: {
       slug: 'mar-de-marmara',
       titulo: 'Mar de Mármara',
@@ -16,6 +17,7 @@ export const FAIXAS: FaixaJogo[] = [
   },
   {
     titulo: 'Souvenir',
+    capa: '/jogo/souvenir/capa.png',
     musica: {
       slug: 'souvenir',
       titulo: 'Souvenir',
@@ -28,6 +30,7 @@ export const FAIXAS: FaixaJogo[] = [
   },
   {
     titulo: 'Desaforo',
+    capa: '/jogo/desaforo/capa.png',
     // nos solos de teclado (0:13.262–0:37.529 e 3:28.205 até o fim) o áudio do jogador é o
     // teclado e a guitarra vai para a base: quem joga toca o teclado, e só ele para quando erra
     musica: {
