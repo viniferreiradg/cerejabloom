@@ -1022,6 +1022,34 @@ p {
   color: var(--color-mustard);
 }
 
+/* contagem até o lançamento (/game) */
+.jogo__contador {
+  display: flex;
+  justify-content: center;
+  gap: clamp(0.9rem, 5vw, 3rem);
+  margin: 0;
+}
+
+.jogo__contador-parte {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.jogo__contador dt {
+  font-size: clamp(0.5rem, 1.8vw, 0.85rem);
+  color: var(--color-rose);
+}
+
+.jogo__contador dd {
+  margin: 0;
+  font-size: clamp(1.6rem, 7vw, 3.5rem);
+  line-height: 1.2;
+  color: var(--color-mustard);
+  text-shadow: 0.125em 0.125em 0 #1b1430;
+}
+
 @keyframes jogo-subir {
   from {
     transform: translateY(100vh);
