@@ -9,7 +9,7 @@
 
 import { useEffect, useRef } from 'react'
 import { carregarPng } from './motor'
-import { prepararRasante, somClarao, somImpacto, somRasante } from './sons'
+import { prepararRasante, somClarao, somOndulacao, somRasante } from './sons'
 
 const ALTURA = 224 // linhas da tela, como no Mega Drive
 const LARGURA_MIN = 170 // largura mínima da tela, em pixels, para caber o integrante mais largo (122)
@@ -35,7 +35,10 @@ const PARADO = 0.3
 const SOME = 0.3
 const CLARAO = 4.45 // a tela vai a branco depois do último
 const LOGO = 5.05 // a marca entra
-const FIM = 7.1
+const ASSENTA = 1.1 // segundos de distorção até a marca assentar
+const BRILHO = 1.25 // segundos depois da entrada da marca: uma faixa de brilho atravessa ela
+const BRILHO_DUR = 0.55
+const FIM = LOGO + BRILHO + BRILHO_DUR + 0.25
 
 const RASTRO = 5 // cópias azuis atrás de quem entra
 const AZUL = [32, 48, 220] // a cor do rastro
@@ -60,6 +63,7 @@ function silhueta(img: HTMLImageElement) {
 }
 
 const suave = (x: number) => 1 - (1 - x) ** 3
+const suaveEntrada = (x: number) => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2)
 
 // onde a marca assenta no fim da abertura, em px da página (tela de w × h). O menu usa a mesma
 // conta para a marca dele começar exatamente aqui e encolher a partir daí, como se fosse uma só.
@@ -108,6 +112,9 @@ export default function AberturaContra({ onFim }: { onFim: () => void }) {
       // a tela pequena onde os integrantes são desenhados, depois ampliada para o canvas
       const baixa = document.createElement('canvas')
       const gb = baixa.getContext('2d')!
+      // a faixa de brilho é pintada aqui, recortada no formato da marca
+      const brilho = document.createElement('canvas')
+      const gbr = brilho.getContext('2d')!
       const ini = performance.now()
 
       const quadro = () => {
@@ -204,17 +211,43 @@ export default function AberturaContra({ onFim }: { onFim: () => void }) {
         // ---- a marca entrando distorcida ----
         // Desenhada em resolução cheia, sobre o mesmo fundo de flores do menu (o fundo da página,
         // que aparece pelo canvas transparente), para a troca para o menu não ser vista.
-        tocar('logo', somImpacto)
         const tl = t - LOGO
+        tocar('ondulacao', () => somOndulacao(ASSENTA))
         cv.style.background = 'transparent'
         g.imageSmoothingEnabled = false
         g.clearRect(0, 0, CW, CH)
         const m = marcaDaAbertura(r.width, r.height, logo.width / logo.height)
         // a distorção começa forte e vai acalmando até a marca assentar
-        const forca = Math.max(0, 1 - tl / 1.1)
+        const forca = Math.max(0, 1 - tl / ASSENTA)
         const passo = Math.round(forca * 8) / 8 // em degraus
         if (passo === 0) {
           g.drawImage(logo, m.x * dpr, m.y * dpr, m.largura * dpr, m.altura * dpr)
+          // faixa de brilho na diagonal, só por cima dos pixels da marca
+          const pb = (tl - BRILHO) / BRILHO_DUR
+          if (pb > 0 && pb < 1) {
+            const lw = Math.round(m.largura * dpr)
+            const lh = Math.round(m.altura * dpr)
+            if (brilho.width !== lw || brilho.height !== lh) {
+              brilho.width = lw
+              brilho.height = lh
+            }
+            gbr.globalCompositeOperation = 'source-over'
+            gbr.clearRect(0, 0, lw, lh)
+            gbr.drawImage(logo, 0, 0, lw, lh)
+            gbr.globalCompositeOperation = 'source-in'
+            // a faixa anda da esquerda (fora da marca) até sair pela direita
+            const meia = lw * 0.12
+            const cx = -lh * 0.5 - meia + (lw + lh + meia * 2) * suaveEntrada(pb)
+            const grad = gbr.createLinearGradient(cx - meia, 0, cx + meia, 0)
+            grad.addColorStop(0, 'rgba(255,255,255,0)')
+            grad.addColorStop(0.5, 'rgba(255,255,255,0.85)')
+            grad.addColorStop(1, 'rgba(255,255,255,0)')
+            gbr.setTransform(1, 0, -0.5, 1, lh * 0.5, 0) // inclinada
+            gbr.fillStyle = grad
+            gbr.fillRect(cx - meia, 0, meia * 2, lh)
+            gbr.setTransform(1, 0, 0, 1, 0, 0)
+            g.drawImage(brilho, m.x * dpr, m.y * dpr)
+          }
         } else {
           // "line scroll": cada linha da tela de 224 linhas anda para um lado
           const S = escala * dpr // px do canvas por linha

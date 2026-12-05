@@ -905,6 +905,39 @@ p {
   cursor: pointer;
 }
 
+/* marcas antes da abertura (Cereja Bloom, Joycombo): 1,3 s cada, entram e saem com fade */
+.jogo__tela.jogo__marcas-iniciais {
+  z-index: 3;
+  background: #000;
+  cursor: pointer;
+}
+
+.jogo__marca-inicial {
+  height: auto;
+  animation: jogo-marca-inicial 1.3s ease-in-out both;
+}
+
+.jogo__marca-inicial--cereja {
+  width: min(560px, 72vw);
+}
+
+.jogo__marca-inicial--joycombo {
+  width: min(460px, 64vw);
+}
+
+@keyframes jogo-marca-inicial {
+  0% {
+    opacity: 0;
+  }
+  22%,
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 /* versão Contra: menus sobre o padrão de flores da abertura, correndo na diagonal.
    O ladrilho tem 64 pixels, perto de 1/7 da altura da tela; o JogoRitmo já entrega ele
    ampliado (--padrao) por um número inteiro de pixels físicos, no tamanho --ladrilho. A animação anda 2 × 1 pixels
@@ -952,13 +985,44 @@ p {
   z-index: 1; /* a marca fica na frente de toda a banda */
 }
 
+/* no menu, a marca e a banda abrem o "Conheça a banda"; no hover, cada uma cresce um pouco.
+   Usa `scale` (e não transform) para somar com as animações de chegada, que usam transform */
+.jogo__marca--botao {
+  cursor: pointer;
+}
+
+.jogo__marca--botao .jogo__marca-img,
+.jogo__marca--botao .jogo__banda {
+  transition: scale 0.2s ease-out;
+}
+
+.jogo__marca--botao .jogo__banda {
+  transform-origin: 50% 100%; /* cresce a partir dos pés */
+}
+
+@media (hover: hover) {
+  .jogo__marca--botao .jogo__marca-img:hover,
+  .jogo__marca--botao .jogo__banda:hover {
+    scale: 1.06;
+  }
+}
+
 .jogo--contra .jogo__logo--lg .jogo__banda {
   position: absolute;
+  left: var(--x);
   z-index: 0;
   max-width: none;
   max-height: none;
   height: auto;
   image-rendering: pixelated;
+}
+
+/* tela estreita: a marca fica limitada pela largura (80vw é menor que 60vh, ou seja, a tela é
+   mais estreita que 3:4) e quem sai por fora dela entra um pouco, para não cortar */
+@media (max-aspect-ratio: 3/4) {
+  .jogo--contra .jogo__logo--lg .jogo__banda {
+    left: var(--x-estreito);
+  }
 }
 
 /* chegando da abertura: a banda sobe de trás da marca enquanto ela encolhe, um de cada vez */
@@ -1444,8 +1508,20 @@ p {
   letter-spacing: 0.05em;
 }
 
-.jogo__creditos span {
+.jogo__creditos span,
+.jogo__creditos a {
   color: var(--color-mustard);
+}
+
+.jogo__creditos a {
+  text-decoration: none;
+}
+
+.jogo__creditos a:hover,
+.jogo__creditos a:focus-visible {
+  color: var(--color-cream);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
 }
 
 .jogo__dica {
@@ -1557,6 +1633,11 @@ p {
     -4px 0 0 0 var(--color-cream),
     4px 0 0 0 var(--color-cream);
   animation: jogo-cortina 0.3s steps(4, jump-none) var(--atraso, 0.6s) both;
+}
+
+/* esperando o retrato carregar: a cortina fica parada no começo (caixa fechada) */
+.jogo__fala--esperando {
+  animation-play-state: paused;
 }
 
 .jogo__fala-rosto {
@@ -2167,6 +2248,60 @@ p {
   overflow-y: auto;
   /* cinza escuro (creme bem transparente sobre o preto) para destacar a caixa do fundo */
   background: rgba(249, 248, 237, 0.08);
+}
+
+/* "Conheça a banda": foto, release (na fonte do site, com acento e em caixa normal) e links */
+.jogo__sobre-banda {
+  width: min(36rem, 100%);
+  gap: 1.1rem;
+  /* a mesma cor das outras caixas, mas opaca: o menu de trás não aparece pelo texto */
+  background: #2e2d2b;
+}
+
+.jogo__sobre-banda .jogo__titulo {
+  margin-bottom: 0;
+}
+
+.jogo__sobre-banda-foto {
+  display: block;
+  width: 100%;
+  height: auto;
+  /* foto de verdade: suavizada (o jogo inteiro herda "pixelated", feito para a pixel art) */
+  image-rendering: auto;
+}
+
+.jogo__sobre-banda-texto {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  font-family: var(--font-body);
+  font-size: clamp(0.9rem, 2.4vw, 1rem);
+  line-height: 1.55;
+  text-align: left;
+  text-transform: none;
+}
+
+.jogo__sobre-banda-texto p {
+  margin: 0;
+}
+
+.jogo__sobre-banda-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem 1.4rem;
+}
+
+.jogo__sobre-banda-links a {
+  color: var(--color-mustard);
+  text-decoration: none;
+}
+
+.jogo__sobre-banda-links a:hover,
+.jogo__sobre-banda-links a:focus-visible {
+  color: var(--color-cream);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
 }
 
 .jogo__previa {

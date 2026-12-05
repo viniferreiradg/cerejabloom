@@ -352,28 +352,143 @@ export function tocarEmendado(antes: AudioBuffer, depois: AudioBuffer | null, de
   }
 }
 
-// a marca chegando: estrondo grave e um chiado de interferência que vai acalmando
-export function somImpacto() {
+// ---------- a marca do Cereja Hero (fim da abertura e chegada ao menu) ----------
+// Mais encorpados que os sons de 8 bits dos menus: camadas, filtros, estéreo e um reverb
+// sintetizado, para a marca soar "grande".
+
+// reverb: resposta de sala feita de ruído que decai, um por contexto de áudio
+const reverbs = new WeakMap<AudioContext, AudioNode>()
+function reverb(c: AudioContext) {
+  let saida = reverbs.get(c)
+  if (!saida) {
+    const dur = 2.4
+    const buf = c.createBuffer(2, Math.floor(c.sampleRate * dur), c.sampleRate)
+    for (let canal = 0; canal < 2; canal++) {
+      const d = buf.getChannelData(canal)
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3
+    }
+    const conv = c.createConvolver()
+    conv.buffer = buf
+    const volta = c.createGain()
+    volta.gain.value = 0.5
+    conv.connect(volta).connect(c.destination)
+    saida = conv
+    reverbs.set(c, saida)
+  }
+  return saida
+}
+
+// saída com um tanto de reverb (`molhado`, de 0 a 1)
+function saidaMarca(c: AudioContext, molhado: number) {
+  const g = c.createGain()
+  g.connect(c.destination)
+  const r = c.createGain()
+  r.gain.value = molhado
+  g.connect(r).connect(reverb(c))
+  return g
+}
+
+// bumbo de música eletrônica, abafado (o "tum" da marca batendo no menu): uma senoide que cai
+// rápido de 130 para 48 Hz (o "punch") e segue descendo até 36 Hz, com uma saturação leve para
+// encorpar e um filtro em 220 Hz que tira todo o agudo
+function bumbo(c: AudioContext, destino: AudioNode, t: number, volume: number) {
+  const o = c.createOscillator()
+  o.type = 'sine'
+  o.frequency.setValueAtTime(130, t)
+  o.frequency.exponentialRampToValueAtTime(48, t + 0.07)
+  o.frequency.exponentialRampToValueAtTime(36, t + 0.5)
+  const sat = c.createWaveShaper()
+  const curva = new Float32Array(1024)
+  for (let i = 0; i < curva.length; i++) curva[i] = Math.tanh(((i / (curva.length - 1)) * 2 - 1) * 1.2) / Math.tanh(1.2)
+  sat.curve = curva
+  const abafar = c.createBiquadFilter()
+  abafar.type = 'lowpass'
+  abafar.frequency.value = 220
+  abafar.Q.value = Math.SQRT1_2
+  const g = c.createGain()
+  g.gain.setValueAtTime(0.0001, t)
+  g.gain.exponentialRampToValueAtTime(volume, t + 0.004)
+  g.gain.setValueAtTime(volume, t + 0.08)
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.75)
+  o.connect(sat).connect(g).connect(abafar).connect(destino)
+  o.start(t)
+  o.stop(t + 0.8)
+}
+
+// 1. ondulação: a marca entra distorcida em faixas. O acorde de Mar de Mármara (Lá menor com
+// sétima: Lá, Mi, Lá, Dó, Sol, Mi) passando por um flanger que ondula junto com a imagem. O
+// efeito vai sumindo até a marca assentar (`dur`); aí o acorde fica limpo e mais duro (o filtro
+// abre) e vai morrendo no reverb.
+export function somOndulacao(dur: number) {
   const c = obterCtx()
   if (!c) return
   const t = c.currentTime
-  const boom = c.createOscillator()
-  boom.type = 'square'
-  boom.frequency.setValueAtTime(120, t)
-  boom.frequency.exponentialRampToValueAtTime(35, t + 0.9)
-  const gb = c.createGain()
-  gb.gain.setValueAtTime(0.4, t)
-  gb.gain.exponentialRampToValueAtTime(0.001, t + 1)
-  boom.connect(gb).connect(c.destination)
-  boom.start(t)
-  boom.stop(t + 1)
-  const r = ruido(c, 2.2, 30)
-  const f = c.createBiquadFilter()
-  f.type = 'bandpass'
-  f.frequency.value = 1200
+  const solida = t + dur // a marca assenta
+  const fim = solida + 2.2
+  const saida = saidaMarca(c, 0.45)
+
+  // volume: entra rápido, segura, dá um acento quando a marca assenta e vai morrendo
   const g = c.createGain()
-  g.gain.setValueAtTime(0.18, t)
-  g.gain.exponentialRampToValueAtTime(0.001, t + 2.2)
-  r.connect(f).connect(g).connect(c.destination)
-  r.start(t)
+  g.gain.setValueAtTime(0.0001, t)
+  g.gain.exponentialRampToValueAtTime(0.09, t + 0.06)
+  g.gain.setValueAtTime(0.09, solida - 0.02)
+  g.gain.linearRampToValueAtTime(0.13, solida + 0.02)
+  g.gain.exponentialRampToValueAtTime(0.0001, fim)
+  g.connect(saida)
+
+  // filtro: abafado enquanto ondula, abre de uma vez quando a marca assenta (o acorde "duro")
+  const filtro = c.createBiquadFilter()
+  filtro.type = 'lowpass'
+  filtro.Q.value = 1.5
+  filtro.frequency.setValueAtTime(1600, t)
+  filtro.frequency.setValueAtTime(1600, solida - 0.02)
+  filtro.frequency.exponentialRampToValueAtTime(5200, solida + 0.03)
+  filtro.frequency.exponentialRampToValueAtTime(1400, fim)
+
+  // flanger: uma cópia do som com atraso de poucos milissegundos que balança, com realimentação
+  const atraso = c.createDelay(0.02)
+  atraso.delayTime.value = 0.004
+  const realim = c.createGain()
+  realim.gain.setValueAtTime(0.75, t)
+  realim.gain.linearRampToValueAtTime(0, solida)
+  const molhado = c.createGain()
+  molhado.gain.setValueAtTime(1, t)
+  molhado.gain.linearRampToValueAtTime(0, solida)
+  filtro.connect(g) // o som seco
+  filtro.connect(atraso)
+  atraso.connect(realim).connect(atraso)
+  atraso.connect(molhado).connect(g)
+  // o balanço do flanger: rápido e fundo no começo, acalmando junto com a distorção
+  const lfo = c.createOscillator()
+  lfo.frequency.setValueAtTime(7, t)
+  lfo.frequency.exponentialRampToValueAtTime(1.5, solida)
+  const fundo = c.createGain()
+  fundo.gain.setValueAtTime(0.0032, t)
+  fundo.gain.linearRampToValueAtTime(0, solida)
+  lfo.connect(fundo).connect(atraso.delayTime)
+  lfo.start(t)
+  lfo.stop(solida + 0.05)
+
+  const notas = [45, 52, 57, 60, 67, 76]
+  notas.forEach((midi, i) => {
+    for (const desafino of [-6, 6]) {
+      const o = c.createOscillator()
+      o.type = 'sawtooth'
+      o.frequency.value = hz(midi)
+      o.detune.value = desafino
+      const p = c.createStereoPanner()
+      p.pan.value = ((i / (notas.length - 1)) * 2 - 1) * 0.5 * Math.sign(desafino)
+      o.connect(p).connect(filtro)
+      o.start(t)
+      o.stop(fim + 0.05)
+    }
+  })
+}
+
+// 2. a marca caindo até o lugar dela no menu: o bumbo quando ela bate, `daqui` segundos
+export function somImpacto(daqui: number) {
+  const c = obterCtx()
+  if (!c) return
+  // quase seco: o bumbo eletrônico é curto e direto, com só um pouco de sala
+  bumbo(c, saidaMarca(c, 0.12), c.currentTime + 0.01 + daqui, 0.7)
 }

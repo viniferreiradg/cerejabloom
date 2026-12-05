@@ -6,6 +6,7 @@ import Image from 'next/image'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { marcaDaAbertura } from './AberturaContra'
 import { carregarPng, pngPronto, urlPng } from './motor'
+import { somImpacto } from './sons'
 
 export type Marca = { src: string; alt: string; width: number; height: number }
 export const MARCA_HERO: Marca = { src: '/jogo/titulo/logo-hero.png', alt: 'Cereja Hero', width: 1296, height: 743 }
@@ -14,9 +15,12 @@ export const MARCA_HERO: Marca = { src: '/jogo/titulo/logo-hero.png', alt: 'Cere
 // exatamente onde a abertura deixou a marca dela (mesma conta), então parece uma marca só.
 // a banda em cima da marca do menu, como no esboço: posição e largura em % da marca.
 // A marca fica na frente de todos.
-const BANDA_NA_MARCA = [
+type NaMarca = { img: string; w: number; h: number; x: number; xEstreito?: number; y: number; largura: number }
+const BANDA_NA_MARCA: NaMarca[] = [
   // medidas tiradas do esboço (marca de 760 × 437 px nele)
-  { img: 'baixista', w: 122, h: 140, x: -16.05, y: -40.96, largura: 45.1 },
+  // `xEstreito`: em tela estreita (celular em pé) a marca ocupa quase toda a largura e a
+  // baixista sairia da tela, então ela chega mais para dentro
+  { img: 'baixista', w: 122, h: 140, x: -16.05, xEstreito: -5.05, y: -40.96, largura: 45.1 },
   { img: 'baterista', w: 85, h: 140, x: 17.1, y: -40.3, largura: 31.8 },
   { img: 'tecladista', w: 61, h: 140, x: 49.7, y: -45.5, largura: 22.8 },
   { img: 'vocalista', w: 88, h: 140, x: 70.8, y: -46.7, largura: 34.2 },
@@ -40,7 +44,8 @@ export function ImagemPng({ src, alt, ...resto }: React.ComponentProps<typeof Im
   return <Image src={usePng(src)} alt={alt} {...resto} />
 }
 
-export function MarcaChegando({ animar }: { animar: boolean }) {
+// `aoClicar`: a marca e a banda viram um botão (no menu, abre o "Conheça a banda")
+export function MarcaChegando({ animar, aoClicar }: { animar: boolean; aoClicar?: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const img = ref.current
@@ -52,18 +57,39 @@ export function MarcaChegando({ animar }: { animar: boolean }) {
     const s = ini.largura / fim.width
     const dx = area.left + ini.x + ini.largura / 2 - (fim.left + fim.width / 2)
     const dy = area.top + ini.y + ini.altura / 2 - (fim.top + fim.height / 2)
-    const anim = img.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${s})` }, { transform: 'none' }], {
-      duration: 900,
-      easing: 'cubic-bezier(0.45, 0, 0.2, 1)',
-      fill: 'backwards',
-    })
+    // zoom out como algo que cai na tela: chega acelerando até o tamanho final, quica uma vez
+    // (um pouco maior) e assenta
+    const QUEDA = 700 // ms até o primeiro toque no "chão"
+    const QUIQUE = 320 // ms da quicada
+    const cai = 'cubic-bezier(0.55, 0, 1, 0.45)' // acelerando, como na queda
+    const sobe = 'cubic-bezier(0, 0.55, 0.45, 1)' // freando, como no quique
+    const total = QUEDA + QUIQUE
+    const anim = img.animate(
+      [
+        { transform: `translate(${dx}px, ${dy}px) scale(${s})`, easing: cai },
+        { transform: 'none', offset: QUEDA / total, easing: sobe },
+        { transform: 'scale(1.06)', offset: (QUEDA + QUIQUE / 2) / total, easing: cai },
+        { transform: 'none' },
+      ],
+      { duration: total, fill: 'backwards' },
+    )
+    // o som do impacto só no primeiro toque, não na quicada. Num timeout, para o modo estrito
+    // do React (que roda o efeito duas vezes) não tocar dobrado
+    const som = setTimeout(() => somImpacto(QUEDA / 1000))
     // sem cancelar, a segunda execução do efeito (modo estrito do React) media a marca já
     // ampliada e criava por cima uma animação parada
-    return () => anim.cancel()
+    return () => {
+      clearTimeout(som)
+      anim.cancel()
+    }
   }, [animar])
   // a marca e a banda andam juntas: a caixa tem o tamanho da marca, a banda sai por cima
   return (
-    <div ref={ref} className="jogo__marca">
+    <div
+      ref={ref}
+      className={aoClicar ? 'jogo__marca jogo__marca--botao' : 'jogo__marca'}
+      {...(aoClicar && { role: 'button', 'aria-label': 'Conheça a banda', onClick: aoClicar })}
+    >
       <ImagemPng className="jogo__marca-img" {...MARCA_HERO} alt={MARCA_HERO.alt} unoptimized priority />
       {BANDA_NA_MARCA.map((b, i) => (
         <ImagemPng
@@ -74,7 +100,15 @@ export function MarcaChegando({ animar }: { animar: boolean }) {
           width={b.w}
           height={b.h}
           unoptimized
-          style={{ left: `${b.x}%`, top: `${b.y}%`, width: `${b.largura}%`, '--i': i } as React.CSSProperties}
+          style={
+            {
+              '--x': `${b.x}%`,
+              '--x-estreito': `${b.xEstreito ?? b.x}%`,
+              top: `${b.y}%`,
+              width: `${b.largura}%`,
+              '--i': i,
+            } as React.CSSProperties
+          }
         />
       ))}
     </div>

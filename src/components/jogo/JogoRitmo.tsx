@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { salvarRecorde } from '@/app/(frontend)/game/actions'
 import { chavePlacar, TOPO, type Placar } from '@/lib/jogo/placar'
 import AberturaContra from './AberturaContra'
+import MarcasIniciais from './MarcasIniciais'
 import Invasao, { prepararFinal } from './Invasao'
 import ClipeFundo from './ClipeFundo'
 import { ampliar, ImagemPng, MARCA_HERO, MarcaChegando, useFundoFlores, type Marca } from './Marca'
@@ -38,6 +39,7 @@ export type FaixaJogo = { titulo: string; capa?: string; musica?: MusicaJogo }
 
 type Tela =
   | 'inicio'
+  | 'marcas'
   | 'intro'
   | 'abertura'
   | 'recordes'
@@ -257,6 +259,110 @@ function TextoTreino({ estado, entrada, nivel }: { estado: EstadoTreino; entrada
       </span>
       <strong className="jogo__treino-titulo">{estado.repetindo ? 'Quase! De novo' : px(titulo)}</strong>
       <span className="jogo__treino-texto">{typeof texto === 'string' ? px(texto) : texto}</span>
+    </div>
+  )
+}
+
+// quem fez o jogo, no rodapé do menu: a produtora e a banda, cada uma com o link do site
+function AssinaturaJogo() {
+  return (
+    <>
+      <a href="https://joycombo.com.br/" target="_blank" rel="noopener noreferrer">
+        Joycombo
+      </a>{' '}
+      &amp;{' '}
+      <a href="https://www.cerejabloom.com.br" target="_blank" rel="noopener noreferrer">
+        Cereja Bloom
+      </a>
+    </>
+  )
+}
+
+// ---------- "Conheça a banda" (clicando na marca ou na banda, no menu) ----------
+
+const LINKS_BANDA = [
+  { rotulo: 'Site', href: '/' },
+  { rotulo: 'Instagram', href: 'https://www.instagram.com/cerejabloom' },
+  { rotulo: 'Spotify', href: 'https://open.spotify.com/intl-pt/artist/3ncaDAia7CJQooNn4XasjY' },
+  { rotulo: 'YouTube', href: 'https://www.youtube.com/@CerejaBloom' },
+]
+
+function DialogoBanda({ fechar }: { fechar: () => void }) {
+  const fecharRef = useRef(fechar)
+  useEffect(() => {
+    fecharRef.current = fechar
+  })
+  useEffect(() => {
+    // com o dialog aberto, as teclas (e o controle) não chegam no menu de trás
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') return
+      e.stopImmediatePropagation()
+      if (['Escape', 'Backspace', 'Enter', ' '].includes(e.key) && (e.target as HTMLElement)?.tagName !== 'A') {
+        e.preventDefault()
+        tocarSom('voltar')
+        fecharRef.current()
+      }
+    }
+    window.addEventListener('keydown', tecla, true)
+    return () => window.removeEventListener('keydown', tecla, true)
+  }, [])
+  return (
+    <div
+      className="jogo__dialogo"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="jogo-banda-titulo"
+      onClick={(e) => {
+        // clicar fora da caixa fecha
+        if (e.target === e.currentTarget) {
+          tocarSom('voltar')
+          fechar()
+        }
+      }}
+    >
+      <div className="jogo__dialogo-caixa jogo__sobre-banda">
+        <h2 id="jogo-banda-titulo" className="jogo__titulo">
+          {px('Conheça a banda')}
+        </h2>
+        <Image
+          className="jogo__sobre-banda-foto"
+          src="/jogo/banda/foto.webp"
+          alt="A Cereja Bloom com os instrumentos na frente de um carro com o porta-malas aberto, à noite"
+          width={1500}
+          height={900}
+          unoptimized // a foto vai como está, sem a recompressão do Next (que baixa a qualidade)
+        />
+        <div className="jogo__sobre-banda-texto">
+          <p>
+            A Cereja Bloom nasceu do encontro de artistas da cena independente, vindos de bandas como Não É
+            Mais Inverno, Rivokill, Simetria e Casebre e do projeto solo Chovvve. Desde 2024, a banda compõe
+            tudo em conjunto, em encontros semanais.
+          </p>
+          <p>
+            O som parte do indie, do shoegaze e da neopsicodelia, com órgão e timbres analógicos setentistas,
+            e as letras falam de afetos, ciclos e transformações. Já são três singles, “Desaforo”, “Souvenir”
+            e “Mar de Mármara”, e o primeiro EP sai em 2027.
+          </p>
+        </div>
+        <nav className="jogo__sobre-banda-links" aria-label="Links da banda">
+          {LINKS_BANDA.map((l) => (
+            <a key={l.rotulo} href={l.href} target="_blank" rel="noopener noreferrer">
+              {l.rotulo}
+            </a>
+          ))}
+        </nav>
+        <button
+          type="button"
+          className="jogo__voltar jogo__voltar--dialogo"
+          onClick={() => {
+            tocarSom('voltar')
+            fechar()
+          }}
+          autoFocus
+        >
+          Fechar
+        </button>
+      </div>
     </div>
   )
 }
@@ -497,8 +603,12 @@ const LETRA = 45 // ms por letra
 const PAUSA = 280 // ms a mais depois de pontuação
 
 // retrato da caixa de fala: perto de 11% da altura da tela (entre 64 e 96 px)
-function Retrato({ src, virar }: { src: string; virar?: boolean }) {
+function Retrato({ src, virar, onPronto }: { src: string; virar?: boolean; onPronto?: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const pronto = useRef(onPronto)
+  useEffect(() => {
+    pronto.current = onPronto
+  })
   useEffect(() => {
     const cv = ref.current!
     let img: HTMLImageElement | null = null
@@ -511,12 +621,18 @@ function Retrato({ src, virar }: { src: string; virar?: boolean }) {
       cv.style.width = `${cv.width / dpr}px`
       cv.style.height = `${cv.height / dpr}px`
     }
+    let vivo = true
     carregarPng(src).then((i) => {
+      if (!vivo) return
       img = i
       desenhar()
+      pronto.current?.()
     })
     addEventListener('resize', desenhar)
-    return () => removeEventListener('resize', desenhar)
+    return () => {
+      vivo = false
+      removeEventListener('resize', desenhar)
+    }
   }, [src])
   return (
     <canvas
@@ -556,7 +672,10 @@ function FalaSorteada({ aparicao, textos, atraso }: { aparicao: number; textos: 
 
 function Fala({ quem, texto, atraso = 0.6 }: { quem: Integrante; texto: string; atraso?: number }) {
   const [n, setN] = useState(0)
+  // a caixa só abre (e começa a escrever) com o retrato já carregado, para não aparecer vazia
+  const [pronto, setPronto] = useState(false)
   useEffect(() => {
+    if (!pronto) return
     let id: ReturnType<typeof setTimeout>
     let i = 0
     const proxima = () => {
@@ -569,11 +688,18 @@ function Fala({ quem, texto, atraso = 0.6 }: { quem: Integrante; texto: string; 
     // começa a escrever depois que a caixa termina de abrir
     id = setTimeout(proxima, (atraso + 0.3) * 1000)
     return () => clearTimeout(id)
-  }, [quem, texto, atraso])
+  }, [quem, texto, atraso, pronto])
 
   return (
-    <span className="jogo__fala" style={{ '--atraso': `${atraso}s` } as React.CSSProperties}>
-      <Retrato src={`/jogo/abertura/rosto-${quem}.png`} virar={OLHA_PRA_ESQUERDA.includes(quem)} />
+    <span
+      className={pronto ? 'jogo__fala' : 'jogo__fala jogo__fala--esperando'}
+      style={{ '--atraso': `${atraso}s` } as React.CSSProperties}
+    >
+      <Retrato
+        src={`/jogo/abertura/rosto-${quem}.png`}
+        virar={OLHA_PRA_ESQUERDA.includes(quem)}
+        onPronto={() => setPronto(true)}
+      />
       <span className="jogo__fala-texto" role="text" aria-label={texto}>
         <span aria-hidden="true">{texto.slice(0, n)}</span>
         {/* o resto já ocupa o lugar, invisível, para a caixa não mudar de tamanho */}
@@ -791,6 +917,7 @@ export default function JogoRitmo({
   const marca = abertura === 'contra' ? MARCA_HERO : MARCA_TOUR
   const [tutorialDoMenu, setTutorialDoMenu] = useState(false) // tutorial aberto pelo menu, não pelo dialog
   const [subindo, setSubindo] = useState(false) // opções do menu Contra subindo: tela sem rolagem
+  const [bandaAberta, setBandaAberta] = useState(false) // dialog "Conheça a banda"
   const [chegada, setChegada] = useState(false) // logo entrando junto com a vinheta (só na 1ª vez)
   const [pausado, setPausado] = useState(false)
   const [nivelEscolhido, setNivel] = useState<Nivel | null>(null)
@@ -961,7 +1088,7 @@ export default function JogoRitmo({
   // então a vinheta, a entrada do logo e a música dos menus começam aqui
   const comecar = () => {
     if (abertura === 'contra') {
-      setTela('intro')
+      setTela('marcas')
       return
     }
     musicaMenu(true, tocarVinheta())
@@ -1116,7 +1243,9 @@ export default function JogoRitmo({
     // na versão Contra, as telas do menu ficam sobre o padrão de flores correndo
     <div
       className={
-        abertura === 'contra' && !EM_PARTIDA.includes(tela) && tela !== 'inicio' ? 'jogo jogo--contra' : 'jogo'
+        abertura === 'contra' && !EM_PARTIDA.includes(tela) && tela !== 'inicio' && tela !== 'marcas'
+          ? 'jogo jogo--contra'
+          : 'jogo'
       }
       ref={raizRef}
     >
@@ -1159,6 +1288,7 @@ export default function JogoRitmo({
         </button>
       )}
 
+      {tela === 'marcas' && <MarcasIniciais onFim={() => setTela('intro')} />}
       {tela === 'intro' && <AberturaContra onFim={depoisDaIntro} />}
 
       {tela === 'abertura' && abertura === 'contra' && (
@@ -1166,7 +1296,13 @@ export default function JogoRitmo({
           className={chegada ? `jogo__tela jogo__tela--pouso${subindo ? ' jogo__tela--subindo' : ''}` : 'jogo__tela'}
         >
           <div className="jogo__logo jogo__logo--lg">
-            <MarcaChegando animar={chegada} />
+            <MarcaChegando
+              animar={chegada}
+              aoClicar={() => {
+                tocarSom('escolher')
+                setBandaAberta(true)
+              }}
+            />
           </div>
           {/* opções, créditos e Instagram sobem juntos de baixo da tela depois que a marca assenta */}
           <div
@@ -1212,7 +1348,7 @@ export default function JogoRitmo({
             />
             <div className="jogo__assinatura">
               <p className="jogo__creditos">
-                © {ANO} by <span>Cereja Bloom</span>
+                © {ANO} by <AssinaturaJogo />
               </p>
               <a
                 className="jogo__instagram"
@@ -1226,6 +1362,8 @@ export default function JogoRitmo({
           </div>
         </div>
       )}
+
+      {tela === 'abertura' && bandaAberta && <DialogoBanda fechar={() => setBandaAberta(false)} />}
 
       {tela === 'creditos' && (
         <div className="jogo__tela">
@@ -1318,7 +1456,7 @@ export default function JogoRitmo({
               ]}
             />
             <p className="jogo__creditos">
-              © {ANO} by <span>Cereja Bloom</span>
+              © {ANO} by <AssinaturaJogo />
             </p>
           </div>
           <PainelRecordes faixas={faixas} placar={placar} />

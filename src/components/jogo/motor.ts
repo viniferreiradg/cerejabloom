@@ -72,6 +72,7 @@ function cssVar(nome: string) {
 }
 
 const SONS_ERRO = [1, 2, 3, 4, 5, 6].map((n) => `/jogo/erros/erro-${n}.mp3`)
+const SOM_YOU_ROCK = '/jogo/final/you-rock.mp3' // toca junto com o "YOU ROCK!!" no fim da música
 
 // A CDN da hospedagem troca PNG por WebP com perda quando o navegador aceita WebP, e isso
 // borra a pixel art e muda as cores. Pedindo só PNG, ela entrega o arquivo original.
@@ -127,6 +128,7 @@ export class MotorJogo {
   private ganhoGuitarra!: GainNode
   private ganhoSom!: GainNode
   private sonsErro: AudioBuffer[] = []
+  private somYouRock: AudioBuffer | null = null
   private ultimoErro = -1
 
   private canvas: HTMLCanvasElement
@@ -296,15 +298,16 @@ export class MotorJogo {
     const dec = new OfflineAudioContext(2, 1, this.ctx.sampleRate)
     ;[this.base, this.guitarra] = await Promise.all([dec.decodeAudioData(ab), dec.decodeAudioData(ag)])
     this.mapa = mapa
-    // sons de erro: se algum falhar, o jogo segue sem ele
+    // sons de erro e do "YOU ROCK!!": se algum falhar, o jogo segue sem ele
     const sons = await Promise.all(
-      SONS_ERRO.map((url) =>
+      [...SONS_ERRO, SOM_YOU_ROCK].map((url) =>
         fetch(url)
           .then((r) => r.arrayBuffer())
           .then((a) => dec.decodeAudioData(a))
           .catch(() => null),
       ),
     )
+    this.somYouRock = sons.pop() ?? null
     this.sonsErro = sons.filter((s): s is AudioBuffer => s !== null)
   }
 
@@ -754,7 +757,7 @@ export class MotorJogo {
       ganho.setValueAtTime(ganho.value, agora)
       ganho.linearRampToValueAtTime(0, agora + FESTA)
     }
-    this.somExplosao()
+    this.somFesta()
     for (let i = 0; i < 60; i++) {
       const ang = Math.random() * Math.PI * 2
       const v = 40 + Math.random() * 140
@@ -865,7 +868,17 @@ export class MotorJogo {
     o.stop(t + 0.32)
   }
 
-  // ---------- som de explosão ----------
+  // ---------- som do "YOU ROCK!!" ----------
+
+  // o som gravado; sem ele (não baixou), a explosão sintetizada de antes
+  private somFesta() {
+    if (!this.somYouRock) return this.somExplosao()
+    const f = this.ctx.createBufferSource()
+    f.buffer = this.somYouRock
+    f.connect(this.ganhoSom)
+    f.start()
+  }
+
 
   private somExplosao() {
     const c = this.ctx
