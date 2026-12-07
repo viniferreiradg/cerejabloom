@@ -31,7 +31,6 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 !.env.example
-!.env.backup.example
 
 # sqlite local
 *.db
@@ -50,6 +49,3 @@ payload-types.ts
 
 # skill de pixel art (claude-pxl), instalada por clone
 /.claude/skills/pxl-pixel-art/
-
-# backups gerados por npm run backup (bancos e mídias: nunca no git)
-/backups/
