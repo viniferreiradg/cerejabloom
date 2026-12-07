@@ -1,8 +1,10 @@
-import type { NextConfig } from 'next'
+// Config em JavaScript puro (.mjs), sem TypeScript: na Hostinger o Next 16.5 não consegue
+// carregar o next.config.ts embrulhado pelo build deles (ERR_MODULE_NOT_FOUND).
 import { withPayload } from '@payloadcms/next/withPayload'
 import path from 'path'
 
-const nextConfig: NextConfig = {
+/** @type {import('next').NextConfig} */
+const nextConfig = {
   webpack: (config) => {
     config.resolve.alias = {
       ...config.resolve.alias,
