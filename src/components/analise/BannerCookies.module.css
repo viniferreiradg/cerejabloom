@@ -1,0 +1,102 @@
+/* Cores fixas (as da marca) para funcionar igual no site e na lojinha, que têm CSS diferentes */
+.banner {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  z-index: 1000;
+  transform: translateX(-50%);
+  width: min(calc(100% - 2rem), 720px);
+  display: flex;
+  align-items: center;
+  gap: 1rem 1.5rem;
+  padding: 1rem 1.25rem;
+  border-radius: 18px;
+  background: #232323;
+  color: #f9f8ed;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  font-family: var(--font-body, var(--font-space-grotesk, system-ui, sans-serif));
+  animation: entrar 0.4s ease both;
+}
+
+.texto {
+  margin: 0;
+  flex: 1;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.botoes {
+  display: flex;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.recusar,
+.aceitar {
+  padding: 0.6rem 1.3rem;
+  border-radius: 999px;
+  border: 1.5px solid #c8102e;
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.recusar {
+  background: transparent;
+  color: #f9f8ed;
+}
+
+.recusar:hover {
+  background: #c8102e;
+}
+
+.aceitar {
+  background: #c8102e;
+  color: #f9f8ed;
+}
+
+.aceitar:hover {
+  background: #f9f8ed;
+  border-color: #f9f8ed;
+  color: #1c1b1a;
+}
+
+.recusar:focus-visible,
+.aceitar:focus-visible {
+  outline: 2px solid #f9f8ed;
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .banner {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+
+  .botoes > * {
+    flex: 1;
+  }
+}
+
+@keyframes entrar {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 1rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner {
+    animation: none;
+  }
+}

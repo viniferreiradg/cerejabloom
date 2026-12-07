@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { SocialLinks } from '@/components/IconSprite'
 import type { Settings } from '@/lib/data'
 
@@ -9,6 +10,9 @@ export default function Footer({ settings }: { settings: Settings }) {
       </div>
       <SocialLinks settings={settings} className="footer-socials" />
       <p className="footer-note">{settings.footerNote}</p>
+      <Link className="footer-link" href="/privacidade">
+        Política de privacidade
+      </Link>
     </footer>
   )
 }
