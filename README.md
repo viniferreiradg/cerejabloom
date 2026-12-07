@@ -83,3 +83,9 @@ Variáveis de ambiente a configurar no painel da Hostinger (ver
 Depois do primeiro deploy, acesse `/admin` para criar o usuário e rode
 `npm run seed` (via SSH/terminal da Hostinger) para popular o conteúdo
 inicial a partir de `seed-assets/`.
+
+## Backup
+
+`npm run backup` salva os dois bancos (Payload e Supabase), as imagens do
+`/admin` e as fotos dos produtos em `backups/` (fora do git). Preparação,
+variáveis de ambiente, onde guardar e como restaurar: [`docs/BACKUP.md`](docs/BACKUP.md).

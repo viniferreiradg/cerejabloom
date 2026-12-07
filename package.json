@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "seed": "payload run src/seed/index.ts",
+    "backup": "node scripts/backup.mjs",
     "generate:types": "payload generate:types",
     "generate:importmap": "payload generate:importmap"
   },
