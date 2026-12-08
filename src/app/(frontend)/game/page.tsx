@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { Press_Start_2P } from 'next/font/google'
+import AnaliseJogo from '@/components/analise/AnaliseJogo'
 import Contador from '@/components/jogo/Contador'
 
 // Até o lançamento, o /game mostra só a contagem; o jogo está em /game-teste.
@@ -31,6 +32,7 @@ export default function ContadorPage() {
     <div className={pixel.variable}>
       <h1 className="visually-hidden">{TITULO}</h1>
       <Contador />
+      <AnaliseJogo />
     </div>
   )
 }

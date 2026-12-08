@@ -57,7 +57,8 @@ export default async function Privacidade() {
             carregados e o Google Analytics funciona sem cookies, só com contagens anônimas.
           </p>
           <p>
-            No <strong>jogo</strong> não usamos nenhuma dessas ferramentas.
+            No <strong>jogo</strong> usamos só o Microsoft Clarity, sem aviso de cookies. Se você já recusou
+            cookies aqui no site ou na lojinha, ele também não é carregado no jogo.
           </p>
           <ReverCookies />
 
