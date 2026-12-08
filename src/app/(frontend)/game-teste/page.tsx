@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { Press_Start_2P } from 'next/font/google'
+import AnaliseJogo from '@/components/analise/AnaliseJogo'
 import JogoRitmo from '@/components/jogo/JogoRitmo'
 import { lerCompartilhado } from '@/lib/jogo/compartilhado'
 import { FAIXAS } from '@/lib/jogo/faixas'
@@ -99,6 +100,7 @@ export default async function JogoPage() {
         <p>{DESCRICAO}</p>
       </div>
       <JogoRitmo faixas={FAIXAS} placarInicial={placar} abertura="contra" recrutamento />
+      <AnaliseJogo />
     </div>
   )
 }
