@@ -12,7 +12,8 @@ function assinar(avisar: () => void) {
 
 // Banner flutuante no rodapé da tela; some depois que a pessoa escolhe e não volta mais.
 // No servidor fica fechado (a escolha só existe no navegador).
-export default function BannerCookies() {
+// `politica`: página de privacidade do lugar (o site ou a lojinha).
+export default function BannerCookies({ politica = '/privacidade' }: { politica?: string }) {
   const aberto = useSyncExternalStore(
     assinar,
     () => lerConsentimento() === null,
@@ -25,7 +26,7 @@ export default function BannerCookies() {
     <div className={estilos.banner} role="region" aria-label="Aviso de cookies">
       <p className={estilos.texto}>
         Usamos cookies para entender como as pessoas usam o site e deixar a sua visita melhor.{' '}
-        <Link href="/privacidade" className={estilos.link}>
+        <Link href={politica} className={estilos.link}>
           Política de privacidade
         </Link>
       </p>

@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/privacidade' },
 }
 
-const ATUALIZADA = '7 de dezembro de 2026'
+const ATUALIZADA = '8 de dezembro de 2026'
 
 export default async function Privacidade() {
   const settings = await getSettings()
@@ -57,9 +57,7 @@ export default async function Privacidade() {
             carregados e o Google Analytics funciona sem cookies, só com contagens anônimas.
           </p>
           <p>
-            No <strong>jogo</strong> não aparece o aviso, para não atrapalhar a partida. Lá usamos só o Microsoft
-            Clarity, para entender onde as pessoas travam ou desistem. Se você já recusou os cookies no site ou na
-            lojinha, o Clarity também não é carregado no jogo.
+            No <strong>jogo</strong> não usamos nenhuma dessas ferramentas.
           </p>
           <ReverCookies />
 
