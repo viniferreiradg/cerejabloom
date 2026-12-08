@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Analise from "@/components/analise/Analise";
 import BannerCookies from "@/components/analise/BannerCookies";
 import { CabecalhoLoja } from "@/components/lojinha/cabecalho-loja";
@@ -19,16 +20,16 @@ export default async function LojaLayout({ children }: { children: React.ReactNo
           cerejabloom.com.br
         </a>{" "}
         ·{" "}
-        <a href="/privacidade" className="underline hover:text-cereja">
+        <Link href="/lojinha/privacidade" className="underline hover:text-cereja">
           Política de privacidade
-        </a>
+        </Link>
       </footer>
       <Analise
         gaId={googleAnalytics}
         clarityId={process.env.NEXT_PUBLIC_CLARITY_LOJINHA_ID}
         pixelId={process.env.NEXT_PUBLIC_META_PIXEL_ID}
       />
-      <BannerCookies />
+      <BannerCookies politica="/lojinha/privacidade" />
     </CarrinhoProvider>
   );
 }
