@@ -49,12 +49,13 @@ type Tela =
   | 'convite'
   | 'treino'
   | 'treinoFim'
+  | 'ajuste'
   | 'jogando'
   | 'fim'
   | 'creditos'
 
 // telas em que a pista está rodando (música dos menus desligada, controle nas colunas)
-const EM_PARTIDA: Tela[] = ['jogando', 'treino']
+const EM_PARTIDA: Tela[] = ['jogando', 'treino', 'ajuste']
 
 const ANO = 2026 // ano de lançamento do jogo
 
@@ -922,6 +923,8 @@ export default function JogoRitmo({
   const [pausado, setPausado] = useState(false)
   const [nivelEscolhido, setNivel] = useState<Nivel | null>(null)
   const [ajusteEscolhido, setAjuste] = useState<number | null>(null)
+  const [avisoAjuste, setAvisoAjuste] = useState('') // resultado do último ajuste de atraso
+  const [focoAjuste, setFocoAjuste] = useState(false) // voltou do ajuste: o menu abre nele
   const [resultado, setResultado] = useState<Resultado | null>(null)
   const [novoRecorde, setNovoRecorde] = useState(false)
   const [desbloqueou, setDesbloqueou] = useState<string | null>(null) // música aberta por esta partida
@@ -982,6 +985,23 @@ export default function JogoRitmo({
     motor.onPausa = setPausado
     motor.onTreino = setEstadoTreino
     motor.onFimTreino = () => setTela('treinoFim')
+    motor.onFimAjuste = (ms) => {
+      if (ms !== null) {
+        setAjuste(ms)
+        gravar('jogo:ajuste', String(ms))
+      }
+      setAvisoAjuste(
+        ms === null
+          ? 'Não deu para medir. Tente de novo, apertando junto com o tique.'
+          : ms === 0
+            ? 'Sem atraso: 0 ms. Está tudo no tempo.'
+            : ms > 0
+              ? `Você estava ${ms} ms atrasado. O jogo já foi ajustado.`
+              : `Você estava ${-ms} ms adiantado. O jogo já foi ajustado.`,
+      )
+      setFocoAjuste(true)
+      setTela('niveis')
+    }
     return () => motor.destruir()
   }, [])
 
@@ -1045,6 +1065,14 @@ export default function JogoRitmo({
     if (faixas.findIndex((f) => f.musica?.slug === musica.slug) === ultimaJogavel(faixas)) prepararFinal()
   }, [tela, recrutamento, musica, faixas])
 
+  const ajustarAtraso = () => {
+    motorRef.current?.destravar() // o som é liberado aqui, no toque
+    setAvisoAjuste('')
+    setTela('ajuste')
+    setPausado(false)
+    motorRef.current?.iniciarAjuste()
+  }
+
   const comecarTreino = () => {
     setEstadoTreino(null)
     setTela('treino')
@@ -1055,6 +1083,7 @@ export default function JogoRitmo({
   // música -> dificuldade -> carregando (se precisar) -> dialog "me ensina / já sei jogar".
   // O dialog aparece uma única vez, como aviso de cookies: depois da escolha, vai direto à partida.
   const escolherNivel = (n: Nivel) => {
+    setFocoAjuste(false)
     motorRef.current?.destravar() // o som da partida é liberado aqui, no toque
     setNivel(n)
     if (!pronto) setTela('carregando')
@@ -1235,7 +1264,6 @@ export default function JogoRitmo({
 
   useFundoFlores(raizRef)
 
-  const mudarAjuste = (d: -1 | 1) => setAjuste(Math.max(-250, Math.min(250, ajuste + d * 10)))
 
   const inicialNivel = NIVEIS.findIndex((x) => x.id === nivel)
 
@@ -1526,7 +1554,7 @@ export default function JogoRitmo({
           <span className="jogo__subtitulo">{px(musica.titulo)}</span>
           <h2 className="jogo__titulo">Dificuldade</h2>
           <MenuRetro
-            inicial={inicialNivel}
+            inicial={focoAjuste ? NIVEIS.length : inicialNivel}
             itens={[
               ...NIVEIS.map((n) => ({
                 rotulo: px(n.nome),
@@ -1536,21 +1564,24 @@ export default function JogoRitmo({
               {
                 rotulo: (
                   <>
-                    Atraso ‹{' '}
+                    Ajustar atraso (
                     <span key={ajuste} className="jogo__muda">
                       {ajuste > 0 ? `+${ajuste}` : ajuste}
                     </span>{' '}
-                    ms ›
+                    ms)
                   </>
                 ),
-                lado: mudarAjuste,
-                escolher: () => mudarAjuste(1),
+                escolher: ajustarAtraso,
                 separado: true,
               },
               {
                 rotulo: 'Voltar',
                 volta: true,
-                escolher: () => setTela('musicas'),
+                escolher: () => {
+                  setFocoAjuste(false)
+                  setAvisoAjuste('')
+                  setTela('musicas')
+                },
               },
             ]}
           />
@@ -1569,8 +1600,8 @@ export default function JogoRitmo({
               {entrada === 'controle' && ' · Start pausa'}
             </p>
           )}
-          <p className="jogo__dica jogo__dica--fraca">
-            {px('Atraso: se você acerta no tempo e o jogo diz cedo, aumente. Fone bluetooth: +150 a +250.')}
+          <p key={avisoAjuste} className={`jogo__dica${avisoAjuste ? ' jogo__muda' : ' jogo__dica--fraca'}`}>
+            {px(avisoAjuste || 'Ajustar atraso: aperte junto com o tique e o jogo acerta o tempo do seu som e da sua tela.')}
           </p>
         </div>
       )}
@@ -1666,6 +1697,26 @@ export default function JogoRitmo({
                 },
               },
               { rotulo: 'Sair', volta: true, escolher: () => sairPara('niveis') },
+            ]}
+          />
+        </div>
+      )}
+
+      {tela === 'ajuste' && pausado && (
+        <div className="jogo__tela jogo__tela--sobre">
+          <h2 className="jogo__titulo">Pausa</h2>
+          <MenuRetro
+            itens={[
+              { rotulo: 'Continuar', escolher: () => motorRef.current?.continuar() },
+              { rotulo: px('Recomeçar'), escolher: ajustarAtraso },
+              {
+                rotulo: 'Sair',
+                volta: true,
+                escolher: () => {
+                  setFocoAjuste(true)
+                  sairPara('niveis')
+                },
+              },
             ]}
           />
         </div>

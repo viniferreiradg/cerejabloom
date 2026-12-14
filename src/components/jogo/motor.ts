@@ -115,6 +115,13 @@ const SOM_BAQUETA = '/jogo/contagem/baqueta.mp3'
 const SOM_MARCO = '/jogo/marcos/aplausos.mp3' // toca junto com o "50 NOTAS SEGUIDAS!"
 const ATAQUE_BAQUETA = 0.037
 const ESPERA_CONTAGEM = 2 // segundos de pista vazia antes do "1"
+// ajuste de atraso: depois do 1 2 3 4, flores na coluna A, uma por batida, cada uma com um tique;
+// o atraso é a mediana de quanto os apertos chegam depois (ou antes) do tique
+const AJUSTE_BPM = 90
+const AJUSTE_NOTAS = 10
+const AJUSTE_MINIMO = 5 // apertos que contam para dar um resultado
+const AJUSTE_ALCANCE = 0.45 // segundos em volta da flor em que o aperto conta
+export const AJUSTE_LIMITES = [-250, 400] as const // ms
 const JANELA = 0.13 // tolerância máxima para acertar, em segundos
 const PERFEITO = 0.045
 const BOM = 0.09
@@ -194,7 +201,7 @@ export class MotorJogo {
   private posicaoPausa = 0 // onde a música estava ao pausar (segundos)
   private base: AudioBuffer | null = null
   private guitarra: AudioBuffer | null = null
-  private fontes: AudioBufferSourceNode[] = []
+  private fontes: AudioScheduledSourceNode[] = []
   private ganhoGuitarra!: GainNode
   private ganhoSom!: GainNode
   private sonsErro: AudioBuffer[] = []
@@ -202,6 +209,9 @@ export class MotorJogo {
   private somBaqueta: AudioBuffer | null = null
   private somMarco: AudioBuffer | null = null
   private contagem: number[] = [] // segundos da música das batidas "1 2 3 4" (vazio no tutorial)
+  private batidaContagem = 0 // duração de uma batida da contagem (segundos)
+  // ajuste de atraso em andamento: quanto cada aperto chegou depois da flor (segundos)
+  private calibrando: { desvios: number[] } | null = null
   private arteYou: HTMLImageElement | null = null
   private arteRock: HTMLImageElement | null = null
   private ultimoErro = -1
@@ -260,6 +270,8 @@ export class MotorJogo {
   onFim: (r: Resultado) => void = () => {}
   onTreino: (e: EstadoTreino) => void = () => {}
   onFimTreino: () => void = () => {}
+  // fim do ajuste de atraso: o atraso medido em ms (null: poucos apertos para medir)
+  onFimAjuste: (ms: number | null) => void = () => {}
   onPausa: (pausado: boolean) => void = () => {}
 
   constructor(canvas: HTMLCanvasElement) {
@@ -361,11 +373,7 @@ export class MotorJogo {
     if (this.somBaqueta) {
       for (const b of this.contagem) {
         if (b - ATAQUE_BAQUETA < pos) continue
-        const f = c.createBufferSource()
-        f.buffer = this.somBaqueta
-        f.connect(this.ganhoSom)
-        f.start(this.inicio + b - ATAQUE_BAQUETA)
-        this.fontes.push(f)
+        this.fontes.push(this.batidaDeContagem(this.inicio + b))
       }
     }
   }
@@ -434,6 +442,8 @@ export class MotorJogo {
     // correndo vazia para o jogador entender a tela (e nunca depois do começo do áudio)
     const batida = 60 / this.mapa.bpm
     const primeira = Math.min(...this.notas.map((n) => n.t))
+    this.calibrando = null
+    this.batidaContagem = batida
     this.contagem = [4, 3, 2, 1].map((k) => primeira - k * batida)
     const comeco = Math.min(0, this.contagem[0] - ESPERA_CONTAGEM)
 
@@ -446,6 +456,61 @@ export class MotorJogo {
     }
   }
 
+  // ajuste de atraso: sem música, 1 2 3 4 e dez flores na coluna A, cada uma com um tique.
+  // Roda com atraso 0, então o que se mede já é o atraso inteiro (som, fone, tela e teclado).
+  async iniciarAjuste() {
+    this.acordar()
+    const comSom = await this.ligarSom()
+    this.pararFontes()
+    this.nivel = 'facil'
+    this.ajuste = 0
+    this.treino = null
+    this.calibrando = { desvios: [] }
+    const batida = 60 / AJUSTE_BPM
+    this.batidaContagem = batida
+    this.contagem = [0, 1, 2, 3].map((k) => k * batida)
+    this.notas = Array.from({ length: AJUSTE_NOTAS }, (_, i) => ({
+      t: (4 + i) * batida,
+      col: 0,
+      dur: 0,
+      estado: 'pendente' as const,
+      segurando: false,
+    }))
+    this.zerarPartida()
+    const comeco = -ESPERA_CONTAGEM
+    this.inicio = this.ctx.currentTime + 0.05 - comeco
+    for (const b of this.contagem) this.fontes.push(this.batidaDeContagem(this.inicio + b))
+    for (const n of this.notas) this.fontes.push(this.tique(this.inicio + n.t, true))
+    this.rodando = true
+    this.pausado = false
+    if (!comSom) {
+      this.posicaoPausa = comeco
+      this.esperarToque()
+    }
+  }
+
+  // baqueta da contagem (sem o arquivo, um tique)
+  private batidaDeContagem(quando: number): AudioScheduledSourceNode {
+    if (!this.somBaqueta) return this.tique(quando, false)
+    const f = this.ctx.createBufferSource()
+    f.buffer = this.somBaqueta
+    f.connect(this.ganhoSom)
+    f.start(Math.max(this.ctx.currentTime, quando - ATAQUE_BAQUETA))
+    return f
+  }
+
+  private fimAjuste() {
+    const d = [...(this.calibrando?.desvios ?? [])].sort((a, b) => a - b)
+    this.calibrando = null
+    this.rodando = false
+    this.pararFontes()
+    if (d.length < AJUSTE_MINIMO) return this.onFimAjuste(null)
+    const meio = d.length / 2
+    const mediana = d.length % 2 ? d[Math.floor(meio)] : (d[meio - 1] + d[meio]) / 2
+    const [min, max] = AJUSTE_LIMITES
+    this.onFimAjuste(Math.max(min, Math.min(max, Math.round((mediana * 1000) / 5) * 5)))
+  }
+
   // tutorial: mesma pista, notas geradas aqui, metrônomo no lugar da música
   async iniciarTreino(nivel: Nivel, ajusteMs: number) {
     if (!this.mapa) return
@@ -456,6 +521,7 @@ export class MotorJogo {
     this.ajuste = ajusteMs
     this.notas = []
     this.contagem = []
+    this.calibrando = null
     this.zerarPartida()
     const etapas = etapasTreino(nivel)
     this.treino = { etapas, indice: 0, notas: [], fimEtapa: 0, proximoTique: 0, tempo: -0.5, esperando: false }
@@ -548,7 +614,7 @@ export class MotorJogo {
   }
 
   // tique do metrônomo e um "plim" afinado a cada acerto, no lugar da música
-  private tique(quando: number, forte: boolean) {
+  private tique(quando: number, forte: boolean): AudioScheduledSourceNode {
     const c = this.ctx
     const o = c.createOscillator()
     o.type = 'square'
@@ -559,6 +625,7 @@ export class MotorJogo {
     o.connect(g).connect(this.ganhoSom)
     o.start(quando)
     o.stop(quando + 0.05)
+    return o
   }
 
   private plim(col: number) {
@@ -635,7 +702,10 @@ export class MotorJogo {
   async continuar() {
     if (!this.pausado) return
     // contexto novo: a música volta de onde tinha parado
-    if (this.acordar() && !this.treino) this.tocarDe(this.posicaoPausa)
+    if (this.acordar()) {
+      if (this.calibrando) return this.iniciarAjuste()
+      if (!this.treino) this.tocarDe(this.posicaoPausa)
+    }
     if (!(await this.ligarSom()) || !this.pausado) return
     this.pausado = false
     this.onPausa(false)
@@ -644,6 +714,7 @@ export class MotorJogo {
   sair() {
     this.calar()
     this.treino = null
+    this.calibrando = null
     this.tremor = -1
     this.canvas.style.transform = this.suave.style.transform = this.topo.style.transform = ''
     this.rodando = false
@@ -658,7 +729,7 @@ export class MotorJogo {
   // para o clipe do fundo acompanhar: posição da música e se está tocando
   situacao() {
     // no tutorial não tem música, então o clipe fica parado e escondido
-    return { t: this.agora(), rodando: this.rodando && !this.treino, pausado: this.pausado }
+    return { t: this.agora(), rodando: this.rodando && !this.treino && !this.calibrando, pausado: this.pausado }
   }
 
   private latencia() {
@@ -713,6 +784,7 @@ export class MotorJogo {
     if (!this.rodando || this.pausado || this.festa !== null || col < 0 || col >= this.colunas) return
     this.pressionadas[col] = true
     const t = this.agora()
+    if (this.calibrando) return this.medirAperto(col, t)
     let alvo: Nota | null = null
     for (let i = this.primeiraPendente; i < this.notas.length; i++) {
       const n = this.notas[i]
@@ -766,6 +838,20 @@ export class MotorJogo {
     }
   }
 
+  // ajuste de atraso: o aperto vale para a flor pendente mais perto (qualquer tecla), sem erro nem pontos
+  private medirAperto(col: number, t: number) {
+    let alvo: Nota | null = null
+    for (const n of this.notas) {
+      if (n.estado !== 'pendente' || Math.abs(n.t - t) > AJUSTE_ALCANCE) continue
+      if (!alvo || Math.abs(n.t - t) < Math.abs(alvo.t - t)) alvo = n
+    }
+    if (!alvo || !this.calibrando) return
+    alvo.estado = 'acertou'
+    this.calibrando.desvios.push(t - alvo.t)
+    this.brilho[col] = 1
+    this.explodir(alvo.col)
+  }
+
   private soltar(col: number) {
     if (col < 0 || col >= this.colunas) return
     this.pressionadas[col] = false
@@ -781,7 +867,15 @@ export class MotorJogo {
   }
 
   private atualizar(dt: number) {
-    if (!this.rodando || this.pausado || !this.mapa) return
+    if (!this.rodando || this.pausado) return
+    if (this.calibrando) {
+      const t = this.agora()
+      for (const n of this.notas) if (n.estado === 'pendente' && n.t < t - AJUSTE_ALCANCE) n.estado = 'errou'
+      const ultima = this.notas[this.notas.length - 1]
+      if (t > ultima.t + AJUSTE_ALCANCE + 0.3) this.fimAjuste()
+      return
+    }
+    if (!this.mapa) return
     if (this.treino) {
       // a pista anda até a próxima flor encostar na silhueta e para ali até a pessoa apertar
       const tr = this.treino
@@ -1253,8 +1347,9 @@ export class MotorJogo {
     }
 
     // linhas de batida
-    if (this.mapa) {
-      for (const linha of linhasDeBatida(this.mapa, t - 0.3, t + vis + 1e-3)) {
+    const grade: Grade | null = this.calibrando ? { bpm: AJUSTE_BPM, offset: 0 } : this.mapa
+    if (grade) {
+      for (const linha of linhasDeBatida(grade, t - 0.3, t + vis + 1e-3)) {
         const d = linha.t - t
         const { s, y } = this.projetar(d)
         const forte = linha.forte
@@ -1307,7 +1402,8 @@ export class MotorJogo {
 
     this.desenharParticulas(dt)
     this.desenharAvisos(dt, linha.y, rAlvo)
-    if (!this.treino) this.desenharPlacar(t)
+    if (this.calibrando) this.desenharAjuste(t)
+    else if (!this.treino) this.desenharPlacar(t)
     else if (this.treino.esperando && Math.floor(performance.now() / 220) % 2 === 0) {
       const palavra = modoEntrada() === 'toque' ? 'TOQUE!' : 'AGORA!'
       for (const n of this.treino.notas) {
@@ -1560,25 +1656,25 @@ export class MotorJogo {
         g.fillRect(this.W - pad - (10 - i) * 4, pad + grande + 18, 3, 3)
       }
     }
+    this.desenharContagem(t)
+  }
 
-    // contagem: 1 2 3 4 nas batidas da música (no tutorial, 3 2 1 por segundo, como antes)
-    let numero = 0
-    let frac = 0
-    if (this.contagem.length) {
-      const batida = 60 / (this.mapa?.bpm ?? 90)
-      const i = this.contagem.findIndex((b) => t >= b && t < b + batida)
-      if (i >= 0) {
-        numero = i + 1
-        frac = 1 - (t - this.contagem[i]) / batida
-      }
-    } else if (t < 0) {
-      numero = Math.ceil(-t)
-      frac = -t - Math.floor(-t)
-    }
-    if (numero) {
-      g.globalAlpha = this.alfa(frac * 2)
-      this.textoPixel(String(numero), this.W / 2, Math.round(this.H * 0.36), 32, this.corCreme, 'center')
-      g.globalAlpha = 1
-    }
+  // ajuste de atraso: instrução em cima e o 1 2 3 4
+  private desenharAjuste(t: number) {
+    const apertar = modoEntrada() === 'toque' ? 'TOQUE NA PISTA' : modoEntrada() === 'controle' ? 'APERTE O BOTAO' : 'APERTE A'
+    this.textoPixel(`${apertar} JUNTO COM O TIQUE`, this.W / 2, 14, 8, this.corCreme, 'center')
+    const feitos = this.calibrando?.desvios.length ?? 0
+    this.textoPixel(`${feitos}/${AJUSTE_NOTAS}`, this.W / 2, 28, 8, this.cores[0], 'center')
+    this.desenharContagem(t)
+  }
+
+  // contagem: 1 2 3 4 nas batidas (a primeira nota cai no "1" seguinte, que não aparece)
+  private desenharContagem(t: number) {
+    const i = this.contagem.findIndex((b) => t >= b && t < b + this.batidaContagem)
+    if (i < 0) return
+    const frac = 1 - (t - this.contagem[i]) / this.batidaContagem
+    this.g.globalAlpha = this.alfa(frac * 2)
+    this.textoPixel(String(i + 1), this.W / 2, Math.round(this.H * 0.36), 32, this.corCreme, 'center')
+    this.g.globalAlpha = 1
   }
 }
