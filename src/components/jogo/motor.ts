@@ -7,7 +7,69 @@ import { liberarAudio } from './sons'
 export type Nivel = 'facil' | 'medio' | 'dificil'
 
 export type MapaNivel = { colunas: number; notas: [number, number, number][] }
-export type Mapa = { bpm: number; offset: number; duracao: number; niveis: Record<Nivel, MapaNivel> }
+// mudança de compasso no meio da música: a partir de `t`, uma batida a cada `batida` segundos,
+// `tempos` batidas por compasso e `divisao` riscos de grade por batida, onde as notas encaixam
+// (ex.: o 6/8 do fim de Mar de Mármara: 3 dezesseis-avos por batida, ou 6 com 32 avos)
+export type Compasso = { t: number; batida: number; tempos: number; divisao?: number }
+export type Mapa = {
+  bpm: number
+  offset: number
+  duracao: number
+  compassos?: Compasso[]
+  niveis: Record<Nivel, MapaNivel>
+}
+
+type Trecho = { t: number; fim: number; origem: number; batida: number; tempos: number; divisao: number }
+type Grade = Pick<Mapa, 'bpm' | 'offset' | 'compassos'>
+
+// a música em trechos de compasso fixo; o primeiro é o 4/4 do bpm, com 16 avos
+function trechos(mapa: Grade): Trecho[] {
+  const lista: Trecho[] = [{ t: -Infinity, fim: Infinity, origem: mapa.offset, batida: 60 / mapa.bpm, tempos: 4, divisao: 4 }]
+  for (const c of mapa.compassos ?? []) {
+    lista[lista.length - 1].fim = c.t
+    lista.push({ ...c, fim: Infinity, origem: c.t, divisao: c.divisao ?? 4 })
+  }
+  return lista
+}
+
+// tempos de `passo` em `passo` dentro de cada trecho, entre `de` e `ate`
+function marcas(mapa: Grade, de: number, ate: number, passo: (tr: Trecho) => number) {
+  const saida: { t: number; k: number; tr: Trecho }[] = []
+  for (const tr of trechos(mapa)) {
+    const p = passo(tr)
+    const fim = Math.min(ate, tr.fim)
+    for (let k = Math.ceil((Math.max(de, tr.t) - tr.origem) / p - 1e-6); ; k++) {
+      const t = tr.origem + k * p
+      if (t >= fim - 1e-6) break
+      saida.push({ t, k, tr })
+    }
+  }
+  return saida
+}
+
+// linhas de batida entre `de` e `ate` (segundos); `forte` = cabeça do compasso
+export function linhasDeBatida(mapa: Grade, de: number, ate: number) {
+  return marcas(mapa, de, ate, (tr) => tr.batida).map(({ t, k, tr }) => ({
+    t,
+    forte: ((k % tr.tempos) + tr.tempos) % tr.tempos === 0,
+  }))
+}
+
+// distância entre riscos da grade; `fina`: 32 avos em toda a música
+const passoDaGrade = (mapa: Grade, tr: Trecho, fina: boolean) =>
+  fina ? Math.min(tr.batida / tr.divisao, 60 / mapa.bpm / 8) : tr.batida / tr.divisao
+
+// riscos da grade (onde as notas encaixam) entre `de` e `ate`
+export function riscosDaGrade(mapa: Grade, de: number, ate: number, fina = false) {
+  return marcas(mapa, de, ate, (tr) => passoDaGrade(mapa, tr, fina)).map((m) => m.t)
+}
+
+// o risco da grade mais perto de `t`
+export function encaixarNaGrade(mapa: Grade, t: number, fina = false) {
+  const tr = trechos(mapa).find((x) => t < x.fim) ?? trechos(mapa)[0]
+  const passo = passoDaGrade(mapa, tr, fina)
+  return tr.origem + Math.round((t - tr.origem) / passo) * passo
+}
 
 export type Resultado = {
   pontos: number
@@ -47,7 +109,12 @@ export function etapasTreino(nivel: Nivel): EtapaTreino[] {
 type Particula = { x: number; y: number; vx: number; vy: number; vida: number; cor: string; rot: number; r: number }
 type Aviso = { texto: string; cor: string; vida: number; col: number }
 
-const ANTECEDENCIA = 3 // segundos de contagem antes da música
+// contagem "1 2 3 4" no andamento da música: as quatro batidas antes da primeira nota, que cai
+// no "1" seguinte (não aparece). Cada número tem uma baqueta; o arquivo começa a soar 37 ms depois do início.
+const SOM_BAQUETA = '/jogo/contagem/baqueta.mp3'
+const SOM_MARCO = '/jogo/marcos/aplausos.mp3' // toca junto com o "50 NOTAS SEGUIDAS!"
+const ATAQUE_BAQUETA = 0.037
+const ESPERA_CONTAGEM = 2 // segundos de pista vazia antes do "1"
 const JANELA = 0.13 // tolerância máxima para acertar, em segundos
 const PERFEITO = 0.045
 const BOM = 0.09
@@ -132,6 +199,9 @@ export class MotorJogo {
   private ganhoSom!: GainNode
   private sonsErro: AudioBuffer[] = []
   private somYouRock: AudioBuffer | null = null
+  private somBaqueta: AudioBuffer | null = null
+  private somMarco: AudioBuffer | null = null
+  private contagem: number[] = [] // segundos da música das batidas "1 2 3 4" (vazio no tutorial)
   private arteYou: HTMLImageElement | null = null
   private arteRock: HTMLImageElement | null = null
   private ultimoErro = -1
@@ -287,6 +357,17 @@ export class MotorJogo {
     fg.connect(this.ganhoGuitarra)
     for (const f of [fb, fg]) f.start(Math.max(quando, this.inicio), Math.max(0, pos))
     this.fontes = [fb, fg]
+    // baquetas da contagem que ainda não passaram (junto da música, no mesmo relógio)
+    if (this.somBaqueta) {
+      for (const b of this.contagem) {
+        if (b - ATAQUE_BAQUETA < pos) continue
+        const f = c.createBufferSource()
+        f.buffer = this.somBaqueta
+        f.connect(this.ganhoSom)
+        f.start(this.inicio + b - ATAQUE_BAQUETA)
+        this.fontes.push(f)
+      }
+    }
   }
 
   // `fim`: segundo da música em que a partida acaba (sem ele, vai até o fim do áudio)
@@ -305,7 +386,7 @@ export class MotorJogo {
     this.mapa = mapa
     // sons de erro e do "YOU ROCK!!": se algum falhar, o jogo segue sem ele
     const sons = await Promise.all(
-      [...SONS_ERRO, SOM_YOU_ROCK].map((url) =>
+      [...SONS_ERRO, SOM_MARCO, SOM_BAQUETA, SOM_YOU_ROCK].map((url) =>
         fetch(url)
           .then((r) => r.arrayBuffer())
           .then((a) => dec.decodeAudioData(a))
@@ -313,6 +394,8 @@ export class MotorJogo {
       ),
     )
     this.somYouRock = sons.pop() ?? null
+    this.somBaqueta = sons.pop() ?? null
+    this.somMarco = sons.pop() ?? null
     this.sonsErro = sons.filter((s): s is AudioBuffer => s !== null)
     // sem a arte (não baixou), o "YOU ROCK!!" sai escrito na fonte pixel, como antes
     ;[this.arteYou, this.arteRock] = await Promise.all([ARTE_YOU, ARTE_ROCK].map((u) => carregarPng(u).catch(() => null)))
@@ -347,11 +430,18 @@ export class MotorJogo {
     this.notas = dados.notas.map(([t, col, dur]) => ({ t, col, dur, estado: 'pendente', segurando: false }))
     this.zerarPartida()
 
-    this.tocarDe(-ANTECEDENCIA)
+    // 1 2 3 4 nas batidas antes da primeira nota; a partida começa 2 s antes do "1", com a pista
+    // correndo vazia para o jogador entender a tela (e nunca depois do começo do áudio)
+    const batida = 60 / this.mapa.bpm
+    const primeira = Math.min(...this.notas.map((n) => n.t))
+    this.contagem = [4, 3, 2, 1].map((k) => primeira - k * batida)
+    const comeco = Math.min(0, this.contagem[0] - ESPERA_CONTAGEM)
+
+    this.tocarDe(comeco)
     this.rodando = true
     this.pausado = false
     if (!comSom) {
-      this.posicaoPausa = -ANTECEDENCIA
+      this.posicaoPausa = comeco
       this.esperarToque()
     }
   }
@@ -365,6 +455,7 @@ export class MotorJogo {
     this.nivel = nivel
     this.ajuste = ajusteMs
     this.notas = []
+    this.contagem = []
     this.zerarPartida()
     const etapas = etapasTreino(nivel)
     this.treino = { etapas, indice: 0, notas: [], fimEtapa: 0, proximoTique: 0, tempo: -0.5, esperando: false }
@@ -808,6 +899,12 @@ export class MotorJogo {
 
   private comemorarMarco() {
     this.marco = { valor: this.combo, desde: performance.now() }
+    if (this.somMarco) {
+      const f = this.ctx.createBufferSource()
+      f.buffer = this.somMarco
+      f.connect(this.ganhoSom)
+      f.start()
+    }
     for (let i = 0; i < 30; i++) {
       const ang = Math.random() * Math.PI * 2
       const v = 30 + Math.random() * 90
@@ -1157,13 +1254,10 @@ export class MotorJogo {
 
     // linhas de batida
     if (this.mapa) {
-      const batida = 60 / this.mapa.bpm
-      const primeira = Math.ceil((t - 0.3 - this.mapa.offset) / batida)
-      for (let b = primeira; ; b++) {
-        const d = this.mapa.offset + b * batida - t
-        if (d > vis) break
+      for (const linha of linhasDeBatida(this.mapa, t - 0.3, t + vis + 1e-3)) {
+        const d = linha.t - t
         const { s, y } = this.projetar(d)
-        const forte = b % 4 === 0
+        const forte = linha.forte
         // uma linha por batida e uma mais forte por compasso (os degraus de alfa são de 0,25)
         const surge = Math.min(1, (vis - d) / 0.4)
         g.fillStyle = `rgba(255,255,255,${Math.max(0.25, this.alfa((forte ? 0.5 : 0.25) * surge))})`
@@ -1467,11 +1561,23 @@ export class MotorJogo {
       }
     }
 
-    if (t < 0) {
-      const n = Math.ceil(-t)
-      const frac = -t - Math.floor(-t)
+    // contagem: 1 2 3 4 nas batidas da música (no tutorial, 3 2 1 por segundo, como antes)
+    let numero = 0
+    let frac = 0
+    if (this.contagem.length) {
+      const batida = 60 / (this.mapa?.bpm ?? 90)
+      const i = this.contagem.findIndex((b) => t >= b && t < b + batida)
+      if (i >= 0) {
+        numero = i + 1
+        frac = 1 - (t - this.contagem[i]) / batida
+      }
+    } else if (t < 0) {
+      numero = Math.ceil(-t)
+      frac = -t - Math.floor(-t)
+    }
+    if (numero) {
       g.globalAlpha = this.alfa(frac * 2)
-      this.textoPixel(String(n), this.W / 2, Math.round(this.H * 0.36), 32, this.corCreme, 'center')
+      this.textoPixel(String(numero), this.W / 2, Math.round(this.H * 0.36), 32, this.corCreme, 'center')
       g.globalAlpha = 1
     }
   }

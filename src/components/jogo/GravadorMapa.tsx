@@ -4,10 +4,10 @@
 // (A = nota, A+S = acorde, segurar = nota longa). O resultado vai para
 // seed-assets/jogo/<slug>/gravacao.json e o montar-mapa.py transforma em mapa.
 // Médio e Fácil também podem ser editados (gravacao-medio.json, 4 colunas; gravacao-facil.json,
-// 3 colunas); o Difícil é o padrão.
+// 3 colunas); o Difícil é o padrão. A linha do tempo mostra sempre as 5 teclas.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { TECLAS } from './motor'
+import { encaixarNaGrade, linhasDeBatida, riscosDaGrade, TECLAS, type Compasso } from './motor'
 import type { MusicaJogo } from './JogoRitmo'
 
 type Toque = { t: number; dur: number; tecla: number; novo?: boolean }
@@ -17,6 +17,11 @@ const JANELA_ANTES = 2.5
 const JANELA_DEPOIS = 4.5
 const VELOCIDADES = [1, 0.85, 0.7, 0.5]
 const LARGURA_MIN = 10 // px de uma nota curta na linha do tempo
+// a linha do tempo sempre mostra as 5 teclas do Difícil; Médio e Fácil só editam as primeiras
+const FAIXAS = TECLAS.length
+// a ferramenta sempre pega o áudio e o mapa do disco, nunca a cópia guardada no navegador
+// (o áudio e a grade mudam enquanto a gente acerta os mapas)
+const SEM_CACHE: RequestInit = { cache: 'no-store' }
 const PONTA = 5 // px da ponta direita que estica a nota
 const LONGA = 0.3 // segundos: menos que isso vira nota curta (como no montar-mapa)
 
@@ -49,7 +54,7 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
   const ctxRef = useRef<AudioContext | null>(null)
   const buffers = useRef<{ base: AudioBuffer; guitarra: AudioBuffer } | null>(null)
   const picos = useRef<Float32Array | null>(null) // volume da guitarra a cada 10 ms
-  const grade = useRef({ bpm: 90, offset: 0 })
+  const grade = useRef<{ bpm: number; offset: number; compassos?: Compasso[] }>({ bpm: 90, offset: 0 })
   const fontes = useRef<AudioBufferSourceNode[]>([])
   const toques = useRef<Toque[]>([])
   const historico = useRef<Toque[][]>([])
@@ -79,6 +84,15 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
   const [ouvirToques, setOuvirToques] = useState(true)
   // "só a guitarra": a base (bateria, baixo, voz, teclados) vai a zero, na hora, mesmo tocando
   const [soGuitarra, setSoGuitarra] = useState(false)
+  // mover nota sem encaixar na grade (trechos em que o guitarrista sai do tempo); Shift faz o mesmo
+  const [livre, setLivre] = useState(false)
+  // grade de 32 avos na música toda (senão, 16 avos e os 32 avos só onde o mapa pede)
+  const [fina, setFina] = useState(true)
+  const finaRef = useRef(fina)
+  // mudanças ainda não salvas (salvar é no botão ou no Ctrl+S)
+  const [pendente, setPendente] = useState(false)
+  // no Médio e no Fácil, as notas do Difícil aparecem apagadinhas, só para comparar
+  const referencia = useRef<Toque[]>([])
   const ganhoBase = useRef<GainNode | null>(null)
   const ouvirRef = useRef(ouvirToques)
   const [qtd, setQtd] = useState(0)
@@ -92,6 +106,16 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
   useEffect(() => {
     ouvirRef.current = ouvirToques
   }, [ouvirToques])
+  useEffect(() => {
+    finaRef.current = fina
+  }, [fina])
+  // fechar ou recarregar a aba com mudanças não salvas: o navegador pergunta antes
+  useEffect(() => {
+    if (!pendente) return
+    const avisar = (e: BeforeUnloadEvent) => e.preventDefault()
+    addEventListener('beforeunload', avisar)
+    return () => removeEventListener('beforeunload', avisar)
+  }, [pendente])
 
   // ---------- carregar ----------
   useEffect(() => {
@@ -100,16 +124,20 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
     let vivo = true
     ;(async () => {
       const [ab, ag, mapa, salvo] = await Promise.all([
-        fetch(musica.base).then((r) => r.arrayBuffer()),
-        fetch(musica.guitarra).then((r) => r.arrayBuffer()),
-        fetch(musica.mapa).then((r) => r.json()),
+        fetch(musica.base, SEM_CACHE).then((r) => r.arrayBuffer()),
+        fetch(musica.guitarra, SEM_CACHE).then((r) => r.arrayBuffer()),
+        fetch(musica.mapa, SEM_CACHE).then((r) => r.json()),
         fetch(`/game/gravar/salvar?slug=${musica.slug}&nivel=${nivel}`).then((r) => r.json()),
       ])
+      if (nivel !== 'dificil') {
+        const dificil = await fetch(`/game/gravar/salvar?slug=${musica.slug}&nivel=dificil`).then((r) => r.json())
+        referencia.current = dificil?.toques ?? []
+      }
       const [base, guitarra] = await Promise.all([ctx.decodeAudioData(ab), ctx.decodeAudioData(ag)])
       if (!vivo) return
       buffers.current = { base, guitarra }
       duracao.current = base.duration
-      grade.current = { bpm: mapa.bpm, offset: mapa.offset }
+      grade.current = { bpm: mapa.bpm, offset: mapa.offset, compassos: mapa.compassos }
 
       const dados = guitarra.getChannelData(0)
       const passo = Math.round(guitarra.sampleRate * 0.01)
@@ -134,6 +162,8 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
     return () => {
       vivo = false
       ctx.close()
+      // o ganho é do contexto que fechou: o próximo contexto cria o dele
+      ganhoBase.current = null
     }
   }, [musica, nivel])
 
@@ -176,6 +206,7 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         tecla,
       })),
     }
+    setAviso('Salvando e montando o mapa do jogo…')
     try {
       const r = await fetch('/game/gravar/salvar', {
         method: 'POST',
@@ -183,8 +214,13 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         body: JSON.stringify(corpo),
       })
       if (!r.ok) throw new Error()
-      const nome = nivel === 'dificil' ? 'gravacao' : `gravacao-${nivel}`
-      setAviso(`Salvo: ${corpo.toques.length} toques em seed-assets/jogo/${musica.slug}/${nome}.json`)
+      const { mapa } = await r.json()
+      setAviso(
+        mapa?.ok
+          ? `Salvo: ${corpo.toques.length} toques, e o mapa do jogo já foi montado.`
+          : `Salvo: ${corpo.toques.length} toques, mas o mapa do jogo não foi montado (${mapa?.erro ?? 'erro desconhecido'}).`,
+      )
+      setPendente(false)
     } catch {
       setAviso('Não consegui salvar. O servidor de desenvolvimento está rodando?')
     }
@@ -242,11 +278,11 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         .map(({ t, dur, tecla }) => ({ t, dur, tecla }))
         .sort((a, b) => a.t - b.t)
       setQtd(toques.current.length)
-      salvar()
+      setPendente(true)
     }
     modoRef.current = 'parado'
     setModo('parado')
-  }, [posicao, salvar])
+  }, [posicao])
 
   const irPara = useCallback(
     (s: number) => {
@@ -266,8 +302,8 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
     toques.current = anterior
     selecionados.current = new Set()
     setQtd(anterior.length)
-    salvar()
-  }, [salvar])
+    setPendente(true)
+  }, [])
 
   // ---------- teclado ----------
   useEffect(() => {
@@ -291,7 +327,7 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         toques.current = toques.current.filter((x) => !sel.has(x))
         selecionados.current = new Set()
         setQtd(toques.current.length)
-        salvar()
+        setPendente(true)
         return
       }
       if (e.key === 'Escape') {
@@ -314,6 +350,9 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         irPara(posicao() + (e.altKey ? 0.1 : e.shiftKey ? 1 : 5))
       } else if ((e.ctrlKey || e.metaKey) && k === 'z') {
         desfazer()
+      } else if ((e.ctrlKey || e.metaKey) && k === 's') {
+        e.preventDefault()
+        if (modoRef.current === 'parado') salvar()
       } else if (e.key === 'Home') {
         irPara(0)
       }
@@ -423,15 +462,22 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         }
       }
 
-      const { bpm, offset } = grade.current
-      const batida = 60 / bpm
-      for (let b = Math.ceil((t0 - offset) / batida); offset + b * batida < t0 + W / escala; b++) {
-        const x = xDe(offset + b * batida)
-        g.fillStyle = b % 4 === 0 ? 'rgba(249,248,237,0.28)' : 'rgba(249,248,237,0.08)'
+      // grade onde as notas encaixam (16 avos; 32 avos onde o mapa pede), bem fraca;
+      // os riscos somem se ficarem apertados demais
+      g.fillStyle = 'rgba(249,248,237,0.12)'
+      let anterior = -Infinity
+      for (const t of riscosDaGrade(grade.current, t0, t0 + W / escala, finaRef.current)) {
+        const x = xDe(t)
+        if (x - anterior >= 4) g.fillRect(x, 0, 1, H)
+        anterior = x
+      }
+      for (const linha of linhasDeBatida(grade.current, t0, t0 + W / escala)) {
+        const x = xDe(linha.t)
+        g.fillStyle = linha.forte ? 'rgba(249,248,237,0.5)' : 'rgba(249,248,237,0.26)'
         g.fillRect(x, 0, 1, H)
       }
 
-      const faixa = (H * 0.38) / colunas
+      const faixa = (H * 0.38) / FAIXAS
       const topo = H * 0.6
       const desenharToque = (t: number, dur: number, tecla: number, novo: boolean, marcado = false) => {
         const x = xDe(t)
@@ -448,8 +494,27 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         }
       }
       const arrastada = arrastoNota.current?.toque
+      // notas do Difícil: cor apagada por baixo das notas do nível...
+      const visiveis = referencia.current.filter((x) => xDe(x.t) + x.dur * escala >= 0 && xDe(x.t) <= W)
+      g.globalAlpha = 0.18
+      for (const x of visiveis) {
+        g.fillStyle = cores[x.tecla]
+        g.fillRect(xDe(x.t), topo + x.tecla * faixa + 2, Math.max(LARGURA_MIN, x.dur * escala), faixa - 4)
+      }
+      g.globalAlpha = 1
       for (const x of toques.current)
         desenharToque(x.t, x.dur, x.tecla, !!x.novo, x === arrastada || selecionados.current.has(x))
+      // ...e o contorno branco delas por cima, por fora da nota: aparece mesmo quando o nível
+      // tem nota no mesmo lugar
+      g.strokeStyle = '#fff'
+      g.lineWidth = 1
+      g.globalAlpha = 0.4
+      for (const x of visiveis) {
+        const [xr, y] = [Math.round(xDe(x.t)), Math.round(topo + x.tecla * faixa + 2)]
+        const w = Math.round(Math.max(LARGURA_MIN, x.dur * escala))
+        g.strokeRect(xr - 1.5, y - 1.5, w + 3, Math.round(faixa - 4) + 3)
+      }
+      g.globalAlpha = 1
       const cx = caixa.current
       if (cx) {
         g.fillStyle = 'rgba(249,248,237,0.08)'
@@ -463,7 +528,12 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
 
       g.fillStyle = 'rgba(249,248,237,0.5)'
       g.font = '600 11px sans-serif'
-      for (let k = 0; k < colunas; k++) g.fillText(TECLAS[k].toUpperCase(), 6, topo + k * faixa + faixa / 2 + 4)
+      for (let k = 0; k < FAIXAS; k++) {
+        // tecla que o nível não tem: só mostra o Difícil, não aceita nota
+        g.globalAlpha = k < colunas ? 1 : 0.35
+        g.fillText(TECLAS[k].toUpperCase(), 6, topo + k * faixa + faixa / 2 + 4)
+      }
+      g.globalAlpha = 1
 
       if (modoRef.current === 'gravando' && r.tomadaIni > t0) {
         g.fillStyle = 'rgba(232,17,47,0.12)'
@@ -502,14 +572,14 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
 
   // ---------- editar uma nota arrastando ----------
   // pelo corpo: move no tempo (para os lados) e troca de tecla (para cima/baixo);
-  // pela pontinha direita: estica ou encolhe. Encaixa nas 32 avos; com Shift, livre.
+  // pela pontinha direita: estica ou encolhe. Encaixa na grade; com Shift, livre.
   const escalaDe = (r: DOMRect) => r.width / (JANELA_ANTES + JANELA_DEPOIS)
 
   const notaEm = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
     const x = e.clientX - r.left
     const y = e.clientY - r.top
-    const faixa = (r.height * 0.38) / colunas
+    const faixa = (r.height * 0.38) / FAIXAS
     const topo = r.height * 0.6
     const linha = Math.floor((y - topo) / faixa)
     if (linha < 0 || linha > colunas - 1) return null
@@ -527,15 +597,14 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
 
   const encaixar = (t: number, livre: boolean) => {
     if (livre) return t
-    // 32 avos: a música tem notas "de passagem" quase grudadas (~80 ms), que as 16 avos não pegam
-    const passo = 60 / grade.current.bpm / 8
-    const fase = grade.current.offset
-    return fase + Math.round((t - fase) / passo) * passo
+    // na grade do mapa (16 avos; 32 avos onde ele pede): nota fora dela aparece colada nas
+    // linhas de batida (com Shift, livre)
+    return encaixarNaGrade(grade.current, t, fina)
   }
 
   const linhaEm = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
-    const faixa = (r.height * 0.38) / colunas
+    const faixa = (r.height * 0.38) / FAIXAS
     return Math.max(0, Math.min(colunas - 1, Math.floor((e.clientY - r.top - r.height * 0.6) / faixa)))
   }
 
@@ -550,7 +619,7 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
       const dt = (e.clientX - n.x0) / escalaDe(e.currentTarget.getBoundingClientRect())
       if (n.modo === 'mover') {
         const pega = n.grupo.find((x) => x.toque === n.toque)!
-        const dTempo = encaixar(n.t0 + dt, e.shiftKey) - n.t0
+        const dTempo = encaixar(n.t0 + dt, livre || e.shiftKey) - n.t0
         const dTecla = linhaEm(e) - pega.tecla
         // o grupo não sai da tela: limita o deslocamento pela nota mais de cima/baixo/esquerda
         const menorT = Math.min(...n.grupo.map((x) => x.t))
@@ -560,7 +629,7 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         const dk = Math.max(-menorK, Math.min(colunas - 1 - maiorK, dTecla))
         moverGrupo(n.grupo, dt2, dk)
       } else {
-        const fimTempo = encaixar(n.t0 + dt, e.shiftKey)
+        const fimTempo = encaixar(n.t0 + dt, livre || e.shiftKey)
         const dur = fimTempo - n.toque.t
         n.toque.dur = dur < LONGA ? 0 : Math.round(dur * 1000) / 1000
       }
@@ -573,7 +642,7 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
       cx.y1 = e.clientY - r.top
       const escala = escalaDe(r)
       const t0 = relogio.current.pos - JANELA_ANTES
-      const faixa = (r.height * 0.38) / colunas
+      const faixa = (r.height * 0.38) / FAIXAS
       const topo = r.height * 0.6
       const [xa, xb] = [Math.min(cx.x0, cx.x1), Math.max(cx.x0, cx.x1)]
       const [ya, yb] = [Math.min(cx.y0, cx.y1), Math.max(cx.y0, cx.y1)]
@@ -659,7 +728,7 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
       if (JSON.stringify(n.grupo.map((x) => [x.toque.t, x.toque.dur, x.toque.tecla])) !== n.original) {
         historico.current.push(n.copia)
         toques.current.sort((a, b) => a.t - b.t)
-        salvar()
+        setPendente(true)
       }
       return
     }
@@ -673,7 +742,7 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
     historico.current.push(toques.current)
     toques.current = []
     setQtd(0)
-    salvar()
+    setPendente(true)
   }
 
   return (
@@ -728,6 +797,14 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         <button type="button" className="btn btn-sm" disabled={modo !== 'parado'} onClick={desfazer}>
           Desfazer <kbd>Ctrl+Z</kbd>
         </button>
+        <button
+          type="button"
+          className={`btn btn-sm${pendente ? ' btn-solid' : ''}`}
+          disabled={modo !== 'parado' || !pendente}
+          onClick={salvar}
+        >
+          {pendente ? 'Salvar' : 'Salvo'} <kbd>Ctrl+S</kbd>
+        </button>
         <label className="gravador__opcao">
           Velocidade
           <select
@@ -757,6 +834,14 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
           />
           Só a guitarra
         </label>
+        <label className="gravador__opcao">
+          <input type="checkbox" checked={livre} onChange={(e) => setLivre(e.target.checked)} />
+          Mover livre (fora da grade)
+        </label>
+        <label className="gravador__opcao">
+          <input type="checkbox" checked={fina} onChange={(e) => setFina(e.target.checked)} />
+          Grade de 32 avos
+        </label>
         <button type="button" className="btn btn-sm" disabled={modo !== 'parado'} onClick={limparTudo}>
           Apagar tudo
         </button>
@@ -772,8 +857,8 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         </p>
         <p>
           Gravar de novo um trecho substitui só aquele trecho. Dá para gravar por partes: pare, volte com <kbd>←</kbd>{' '}
-          (5s), <kbd>Shift</kbd>+<kbd>←</kbd> (1s) ou <kbd>Alt</kbd>+<kbd>←</kbd> (0,1s), ou arraste a agulha (na barra de baixo ou na linha de cima), e grave de novo. Cada parada já salva no
-          arquivo. Em velocidade reduzida a música fica mais grave, mas os tempos são gravados certos.
+          (5s), <kbd>Shift</kbd>+<kbd>←</kbd> (1s) ou <kbd>Alt</kbd>+<kbd>←</kbd> (0,1s), ou arraste a agulha (na barra de baixo ou na linha de cima), e grave de novo. Nada vai para o arquivo
+          até apertar <strong>Salvar</strong> (ou <kbd>Ctrl</kbd>+<kbd>S</kbd>). Em velocidade reduzida a música fica mais grave, mas os tempos são gravados certos.
         </p>
         <p>
           Não precisa acertar no milésimo: o atraso do teclado e do som é corrigido depois, e cada toque é encaixado no
@@ -781,7 +866,7 @@ export default function GravadorMapa({ musica, nivel = 'dificil' }: { musica: Mu
         </p>
         <p>
           Com a música parada, arraste uma nota: para os lados muda o tempo, para cima ou para baixo troca a
-          tecla. Pela pontinha direita, estica ou encolhe (vira nota longa). Encaixa nas 32 avos; segure{' '}
+          tecla. Pela pontinha direita, estica ou encolhe (vira nota longa). Encaixa nos riscos da grade; segure{' '}
           <kbd>Shift</kbd> para mover livre. Para selecionar várias, arraste um retângulo no espaço vazio entre as
           notas ou use <kbd>Ctrl</kbd>+clique; arrastar uma selecionada leva todas juntas. <kbd>Delete</kbd> apaga as
           selecionadas, <kbd>Esc</kbd> tira a seleção e <kbd>Ctrl</kbd>+<kbd>Z</kbd> desfaz.

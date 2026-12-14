@@ -8,7 +8,7 @@ Uso:
 O que a gravação define (gosto humano): QUANDO tem nota, em QUAL tecla
 (A S D F G = colunas 1 a 5), acordes e notas longas (tecla segurada).
 O que o script define: a correção do atraso do teclado/som, o encaixe na
-grade e no ataque da guitarra, e as versões Médio e Fácil.
+grade de 16 avos e as versões Médio e Fácil.
 
 Se existir gravacao-medio.json (ou gravacao-facil.json) na pasta, aquele nível vem dele,
 como foi editado à mão no /game/gravar, em vez de ser simplificado a partir do Difícil.
@@ -26,8 +26,6 @@ _spec.loader.exec_module(gm)
 
 JUNTOS = 0.07  # toques mais próximos que isso viram um acorde
 LONGA = 0.3  # segurou mais que isso = nota longa
-GRADE = 0.05  # até essa distância da grade de 16 avos, encaixa na grade
-ATAQUE = 0.06  # senão, até essa distância de um ataque da guitarra, encaixa no ataque
 
 
 def agrupar_toques(toques, juntos=JUNTOS):
@@ -101,7 +99,7 @@ def montar(pasta, guitarra, saida):
     print(f"{len(grav['toques'])} toques -> {len(notas)} notas; atraso corrigido: {atraso * 1000:+.0f} ms")
 
     # ---- encaixe ----
-    na_grade = no_ataque = 0
+    na_grade = 0
     corrigida = bool(grav.get("corrigida"))
     for n in notas:
         if corrigida:
@@ -109,17 +107,10 @@ def montar(pasta, guitarra, saida):
             # Em música rápida a menor longa do encaixe (2 dezesseis avos) é menor que LONGA
             n["dur"] = n["dur"] if n["dur"] >= min(LONGA, passo16 * 2) - 0.001 else 0
             continue
+        # toda nota vai para o 16 avo mais próximo: as guitarras tocam em 16 avos, e nota
+        # fora da grade aparece colada nas linhas de batida, parecendo erro
         t = n["t"] + atraso
-        g = fase + round((t - fase) / passo16) * passo16
-        if abs(t - g) <= GRADE:
-            t, na_grade = g, na_grade + 1
-        else:
-            i = np.searchsorted(tempos, t)
-            cand = [tempos[j] for j in (i - 1, i) if 0 <= j < len(tempos)]
-            if cand:
-                at = min(cand, key=lambda c: abs(c - t))
-                if abs(at - t) <= ATAQUE:
-                    t, no_ataque = float(at), no_ataque + 1
+        t, na_grade = fase + round((t - fase) / passo16) * passo16, na_grade + 1
         n["t"] = round(float(t), 3)
         if n["dur"] >= LONGA:
             fim = n["t"] + n["dur"]
@@ -143,7 +134,7 @@ def montar(pasta, guitarra, saida):
             notas[i]["dur"] = round(max(0, notas[i + 1]["t"] - 0.08 - notas[i]["t"]), 3)
             if notas[i]["dur"] < passo16 * 2:
                 notas[i]["dur"] = 0
-    print(f"encaixe: {na_grade} na grade, {no_ataque} no ataque da guitarra, {len(notas) - na_grade - no_ataque} no tempo tocado")
+    print(f"encaixe: {na_grade} notas na grade de 16 avos")
 
     # ---- níveis ----
     # Difícil é a gravação. Médio e Fácil são o Difícil com menos notas: cada nota
@@ -177,7 +168,9 @@ def montar(pasta, guitarra, saida):
             saida += linhas(dict(n, dur=dur), cols)
         return saida
 
-    resultado = {"bpm": bpm, "offset": round(float(fase), 4), "duracao": round(a["dur_total"], 3), "niveis": {}}
+    # offset: onde começa um compasso (as linhas de batida do jogo partem dele, e a mais forte é a
+    # cabeça do compasso); a "fase" sozinha só acerta a grade de 16 avos, não a batida
+    resultado = {"bpm": bpm, "offset": round(float(a["cabeca"] % a["compasso"]), 4), "duracao": round(a["dur_total"], 3), "niveis": {}}
 
     # Difícil: a gravação, só que acorde de 3 notas vira de 2 (as das pontas): no celular,
     # três dedos juntos não dá
@@ -197,6 +190,18 @@ def montar(pasta, guitarra, saida):
         print(f"{nome}: {len(lista)} notas, {sum(1 for x in lista if x[2])} longas, "
               f"{acordes} notas extras de acorde, {len({x[0] for x in lista}) / (a['dur_total'] / 60):.0f} toques/min")
 
+    # A grade de um mapa que já existe fica como está: o offset foi acertado de ouvido (o
+    # detector de ataques marca uns 80 ms antes do som, e o áudio de Mar de Mármara foi
+    # adiantado para casar com a grade), e as mudanças de compasso (ex.: o 6/8 do fim de Mar de
+    # Mármara) são escritas à mão. Remontar só troca as notas e a duração.
+    if os.path.exists(saida):
+        with open(saida, encoding="utf-8") as fp:
+            antigo = json.load(fp)
+        niveis = resultado.pop("niveis")
+        resultado["offset"] = antigo.get("offset", resultado["offset"])
+        if antigo.get("compassos"):
+            resultado["compassos"] = antigo["compassos"]
+        resultado["niveis"] = niveis
     with open(saida, "w", encoding="utf-8") as fp:
         json.dump(resultado, fp, separators=(",", ":"))
 

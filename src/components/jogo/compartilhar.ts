@@ -101,9 +101,13 @@ export async function gerarCard(d: DadosCard, base: Element): Promise<Blob> {
 // celular ou tablet (o dedo é o jeito principal de apontar)
 export const noCelular = () => matchMedia('(pointer: coarse)').matches
 
-// computador: copia o link da pontuação (falha se o navegador não deixar copiar)
+// computador: copia uma frase com a nota e, embaixo, o link da pontuação
+// (falha se o navegador não deixar copiar)
 export function copiarLink(d: DadosCard) {
-  return navigator.clipboard.writeText(linkDoCard(d))
+  const quem = d.nome ? `${d.nome} tirou` : 'Tirei'
+  const pontos = d.pontos.toLocaleString('pt-BR')
+  const frase = `${quem} nota ${d.conceito} (${pontos} pontos) na música ${d.musica} (${d.nomeNivel}) no Cereja Hero. Jogue você também!`
+  return navigator.clipboard.writeText(`${frase}\n${linkDoCard(d)}`)
 }
 
 export type ResultadoEnvio = 'compartilhado' | 'baixado' | 'cancelado'
