@@ -29,6 +29,15 @@ const db = databaseUri.startsWith('postgres')
   ? postgresAdapter({ pool: { connectionString: databaseUri } })
   : sqliteAdapter({ client: { url: databaseUri || 'file:./cerejabloom.db' } })
 
+// O repositório é público: uma senha reserva escrita aqui deixaria qualquer um forjar o login do
+// admin. Em produção, sem PAYLOAD_SECRET o site não sobe; a reserva vale só rodando local.
+function segredo() {
+  const s = process.env.PAYLOAD_SECRET
+  if (s) return s
+  if (process.env.NODE_ENV === 'production') throw new Error('Falta a variável de ambiente PAYLOAD_SECRET')
+  return 'so-para-rodar-local'
+}
+
 export default buildConfig({
   admin: {
     user: Users.slug,
@@ -64,7 +73,7 @@ export default buildConfig({
   collections: [Integrantes, Musicas, Videos, Fotos, Imprensa, Recordes, Media, Users],
   globals: [Landing, SiteSettings],
   editor: lexicalEditor(),
-  secret: process.env.PAYLOAD_SECRET || 'cerejabloom-secret-change-me',
+  secret: segredo(),
   typescript: {
     outputFile: path.resolve(dirname, 'payload-types.ts'),
   },

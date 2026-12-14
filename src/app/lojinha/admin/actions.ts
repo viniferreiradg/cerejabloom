@@ -5,6 +5,14 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/lojinha/supabase/server";
 import type { Categoria, ModoVenda, StatusPedido } from "@/lib/lojinha/types";
 
+// a mensagem crua do banco pode contar demais (nome de tabela, regra de acesso): mostra só as
+// escritas por nós nas funções do banco (raise exception) e guarda o resto no log do servidor
+function mensagem(error: { code?: string; message: string }) {
+  if (error.code === "P0001") return error.message;
+  console.error("lojinha admin:", error);
+  return "Não deu para salvar agora. Tente de novo.";
+}
+
 export async function sair() {
   const supabase = await createClient();
   await supabase.auth.signOut();
@@ -14,7 +22,7 @@ export async function sair() {
 export async function definirStatus(pedidoId: string, status: StatusPedido) {
   const supabase = await createClient();
   const { error } = await supabase.rpc("definir_status_pedido", { p_id: pedidoId, p_status: status });
-  if (error) return { erro: error.message };
+  if (error) return { erro: mensagem(error) };
   revalidatePath("/lojinha/admin", "layout");
   return { ok: true };
 }
@@ -49,7 +57,7 @@ export async function salvarProduto(form: ProdutoForm): Promise<{ erro: string }
   let produtoId = id;
   if (produtoId) {
     const { error } = await supabase.from("produtos").update(dados).eq("id", produtoId);
-    if (error) return { erro: error.message };
+    if (error) return { erro: mensagem(error) };
   } else {
     // Produto novo entra no fim da vitrine
     const { data: ultima } = await supabase
@@ -63,7 +71,7 @@ export async function salvarProduto(form: ProdutoForm): Promise<{ erro: string }
       .insert({ ...dados, ordem: (ultima?.ordem ?? -1) + 1 })
       .select("id")
       .single();
-    if (error) return { erro: error.message };
+    if (error) return { erro: mensagem(error) };
     produtoId = data.id as string;
   }
 
@@ -78,7 +86,7 @@ export async function salvarProduto(form: ProdutoForm): Promise<{ erro: string }
         erro:
           error.code === "23503"
             ? "Não dá para apagar um tamanho que já tem pedidos. Zere o estoque dele em vez de apagar."
-            : error.message,
+            : mensagem(error),
       };
     }
   }
@@ -100,7 +108,7 @@ export async function salvarProduto(form: ProdutoForm): Promise<{ erro: string }
     const { error } = v.id
       ? await supabase.from("variacoes").update(linha).eq("id", v.id)
       : await supabase.from("variacoes").insert(linha);
-    if (error) return { erro: error.message };
+    if (error) return { erro: mensagem(error) };
   }
 
   revalidatePath("/", "layout");
@@ -119,7 +127,7 @@ export async function criarCategoria(nome: string): Promise<Categoria | { erro: 
     const igual = (existentes ?? []).find((c) => c.nome.trim().toLowerCase() === limpo.toLowerCase());
     if (igual) return igual as Categoria;
   }
-  return { erro: error.message };
+  return { erro: mensagem(error) };
 }
 
 // Grava a ordem da vitrine a partir da lista arrastada no admin
@@ -129,7 +137,7 @@ export async function reordenarProdutos(ids: string[]): Promise<{ erro?: string 
     ids.map((id, ordem) => supabase.from("produtos").update({ ordem }).eq("id", id)),
   );
   const falha = resultados.find((r) => r.error);
-  if (falha?.error) return { erro: falha.error.message };
+  if (falha?.error) return { erro: mensagem(falha.error) };
   revalidatePath("/", "layout");
   return {};
 }
@@ -142,7 +150,7 @@ export async function excluirProduto(produtoId: string) {
       erro:
         error.code === "23503"
           ? "Esse produto já tem pedidos, então não pode ser excluído. Desmarque “Mostrar na loja” para ele sumir da vitrine."
-          : error.message,
+          : mensagem(error),
     };
   }
   revalidatePath("/", "layout");
@@ -166,7 +174,7 @@ export async function criarCupom(formData: FormData) {
   const supabase = await createClient();
   const { error } = await supabase.from("cupons").insert({ codigo, desconto: Math.round(desconto * 100) / 100 });
   if (error) {
-    const msg = error.code === "23505" ? `Já existe um cupom ${codigo}.` : error.message;
+    const msg = error.code === "23505" ? `Já existe um cupom ${codigo}.` : mensagem(error);
     redirect(`${VOLTAR_CUPONS}?erro=${encodeURIComponent(msg)}`);
   }
   revalidatePath(VOLTAR_CUPONS);
@@ -176,14 +184,14 @@ export async function criarCupom(formData: FormData) {
 export async function alternarCupom(id: string, ativo: boolean) {
   const supabase = await createClient();
   const { error } = await supabase.from("cupons").update({ ativo }).eq("id", id);
-  if (error) redirect(`${VOLTAR_CUPONS}?erro=${encodeURIComponent(error.message)}`);
+  if (error) redirect(`${VOLTAR_CUPONS}?erro=${encodeURIComponent(mensagem(error))}`);
   revalidatePath(VOLTAR_CUPONS);
 }
 
 export async function excluirCupom(id: string) {
   const supabase = await createClient();
   const { error } = await supabase.from("cupons").delete().eq("id", id);
-  if (error) redirect(`${VOLTAR_CUPONS}?erro=${encodeURIComponent(error.message)}`);
+  if (error) redirect(`${VOLTAR_CUPONS}?erro=${encodeURIComponent(mensagem(error))}`);
   revalidatePath(VOLTAR_CUPONS);
 }
 
@@ -216,7 +224,7 @@ export async function salvarConfig(formData: FormData) {
       seo_instagram: texto("seo_instagram").replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//, "").replace(/\/+$/, ""),
     })
     .eq("id", 1);
-  if (error) redirect(`/lojinha/admin/config?erro=${encodeURIComponent(error.message)}`);
+  if (error) redirect(`/lojinha/admin/config?erro=${encodeURIComponent(mensagem(error))}`);
   revalidatePath("/", "layout");
   redirect("/lojinha/admin/config?salvo=1");
 }

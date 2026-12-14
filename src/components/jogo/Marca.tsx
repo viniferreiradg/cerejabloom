@@ -9,7 +9,7 @@ import { carregarPng, pngPronto, urlPng } from './motor'
 import { somImpacto } from './sons'
 
 export type Marca = { src: string; alt: string; width: number; height: number }
-export const MARCA_HERO: Marca = { src: '/jogo/titulo/logo-hero.png', alt: 'Cereja Hero', width: 1296, height: 743 }
+export const MARCA_HERO: Marca = { src: '/jogo/titulo/logo-hero.png', alt: 'Cereja Hero', width: 1320, height: 759 }
 
 // a marca do fim da abertura do Contra encolhe e sobe até o lugar dela no menu. Ela começa
 // exatamente onde a abertura deixou a marca dela (mesma conta), então parece uma marca só.

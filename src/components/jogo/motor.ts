@@ -73,6 +73,9 @@ function cssVar(nome: string) {
 
 const SONS_ERRO = [1, 2, 3, 4, 5, 6].map((n) => `/jogo/erros/erro-${n}.mp3`)
 const SOM_YOU_ROCK = '/jogo/final/you-rock.mp3' // toca junto com o "YOU ROCK!!" no fim da música
+// o "YOU ROCK!" desenhado em duas peças do mesmo tamanho, alinhadas (feitas com o pxl), para chegarem separadas
+const ARTE_YOU = '/jogo/final/you-rock-you.png'
+const ARTE_ROCK = '/jogo/final/you-rock-rock.png'
 
 // A CDN da hospedagem troca PNG por WebP com perda quando o navegador aceita WebP, e isso
 // borra a pixel art e muda as cores. Pedindo só PNG, ela entrega o arquivo original.
@@ -129,6 +132,8 @@ export class MotorJogo {
   private ganhoSom!: GainNode
   private sonsErro: AudioBuffer[] = []
   private somYouRock: AudioBuffer | null = null
+  private arteYou: HTMLImageElement | null = null
+  private arteRock: HTMLImageElement | null = null
   private ultimoErro = -1
 
   private canvas: HTMLCanvasElement
@@ -309,6 +314,8 @@ export class MotorJogo {
     )
     this.somYouRock = sons.pop() ?? null
     this.sonsErro = sons.filter((s): s is AudioBuffer => s !== null)
+    // sem a arte (não baixou), o "YOU ROCK!!" sai escrito na fonte pixel, como antes
+    ;[this.arteYou, this.arteRock] = await Promise.all([ARTE_YOU, ARTE_ROCK].map((u) => carregarPng(u).catch(() => null)))
   }
 
   destruir() {
@@ -875,7 +882,10 @@ export class MotorJogo {
     if (!this.somYouRock) return this.somExplosao()
     const f = this.ctx.createBufferSource()
     f.buffer = this.somYouRock
-    f.connect(this.ganhoSom)
+    // um pouco mais baixo que os outros sons (o arquivo vem alto)
+    const volume = this.ctx.createGain()
+    volume.gain.value = 0.6
+    f.connect(volume).connect(this.ganhoSom)
     f.start()
   }
 
@@ -1226,6 +1236,7 @@ export class MotorJogo {
       g.globalAlpha = 1
     }
     const tremor = passou < 0.6 ? Math.round((Math.random() - 0.5) * 6) : 0
+    if (this.arteYou && this.arteRock) return this.desenharArteFesta(passou, tremor, this.arteYou, this.arteRock)
     const cor = this.cores[Math.floor(passou * 10) % this.cores.length]
     // cada letra da fonte pixel ocupa a largura do tamanho: numa linha se couber,
     // senão em duas ("YOU" / "ROCK!!"), sempre no maior tamanho que cabe na tela
@@ -1238,6 +1249,33 @@ export class MotorJogo {
       const y = Math.round(this.H * 0.42 - alto / 2 + i * (tamanho + 6))
       this.textoPixel(texto, this.W / 2 + tremor, y + tremor, tamanho, cor, 'center')
     })
+  }
+
+  // a arte do "YOU ROCK!": o YOU cai de cima, o ROCK! sobe de baixo logo depois, os dois passam um
+  // pouco do lugar e assentam; depois flutuam juntos, um pixel da arte para cima e para baixo
+  private desenharArteFesta(passou: number, tremor: number, you: HTMLImageElement, rock: HTMLImageElement) {
+    const g = this.gt
+    // ampliada por um número inteiro, no maior tamanho que cabe, para os pixels ficarem iguais
+    const k = Math.max(1, Math.floor(Math.min((this.W * 0.86) / you.width, (this.H * 0.5) / you.height)))
+    const w = you.width * k
+    const h = you.height * k
+    const x = Math.round(this.W / 2 - w / 2) + tremor
+    const y = Math.round(this.H * 0.42 - h / 2) + tremor
+    // 0 -> 1 passando um pouco do fim e voltando (quique)
+    const chegada = (ini: number, dur: number) => {
+      const p = Math.min(1, Math.max(0, (passou - ini) / dur)) - 1
+      return 1 + 2.7 * p * p * p + 1.7 * p * p
+    }
+    const peca = (img: HTMLImageElement, ini: number, de: number, fase: number) => {
+      if (passou < ini) return
+      const c = chegada(ini, 0.32)
+      const flutua = Math.round(Math.sin((passou - ini) * Math.PI * 2 * 0.9 + fase) * k)
+      g.globalAlpha = this.alfa(Math.min(1, (passou - ini) / 0.12))
+      g.drawImage(img, x, y + Math.round((1 - c) * de * h) + flutua, w, h)
+      g.globalAlpha = 1
+    }
+    peca(rock, 0.22, 0.45, 0.6) // o ROCK! fica atrás do YOU
+    peca(you, 0, -0.45, 0)
   }
 
   // nota longa: faixa que afina com a perspectiva; brilha enquanto está sendo segurada

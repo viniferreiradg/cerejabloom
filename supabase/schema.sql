@@ -201,11 +201,25 @@ begin
   if length(p_nome) < 2 then
     raise exception 'Informe seu nome.';
   end if;
+  if length(p_nome) > 60 then
+    raise exception 'O nome pode ter no máximo 60 letras.';
+  end if;
   if length(p_whatsapp) not between 10 and 13 then
     raise exception 'Informe um WhatsApp válido com DDD.';
   end if;
   if p_itens is null or jsonb_array_length(p_itens) = 0 then
     raise exception 'Seu carrinho está vazio.';
+  end if;
+  if jsonb_array_length(p_itens) > 30 then
+    raise exception 'Carrinho grande demais.';
+  end if;
+
+  -- pedido pendente reserva as peças: limites contra pedidos falsos travando o estoque
+  if (select count(*) from pedidos where pedidos.whatsapp = p_whatsapp and pedidos.status = 'pendente') >= 3 then
+    raise exception 'Este WhatsApp já tem 3 pedidos esperando pagamento. Fale com a banda para liberar.';
+  end if;
+  if (select count(*) from pedidos where pedidos.criado_em > now() - interval '10 minutes') >= 30 then
+    raise exception 'A Lojinha recebeu muitos pedidos agora. Tente de novo em alguns minutos.';
   end if;
 
   if nullif(trim(coalesce(p_cupom, '')), '') is not null then

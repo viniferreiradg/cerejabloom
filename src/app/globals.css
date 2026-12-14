@@ -966,7 +966,7 @@ p {
 
 /* com o prefixo .jogo--contra para valer sobre as regras gerais do menu, que vêm depois */
 .jogo--contra .jogo__logo--lg .jogo__marca-img {
-  /* a caixa tem o tamanho exato da marca (proporção 1296 × 743), para a animação medir certo */
+  /* a caixa tem o tamanho exato da marca (proporção 1320 × 759), para a animação medir certo */
   width: var(--marca-largura);
   height: auto;
   animation: none;

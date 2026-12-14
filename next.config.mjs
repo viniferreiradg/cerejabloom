@@ -12,6 +12,23 @@ const nextConfig = {
     }
     return config
   },
+  // cabeçalhos de segurança em todas as páginas: o site não abre dentro de página de outro
+  // domínio (golpe de clique escondido), o navegador não "adivinha" tipo de arquivo, links para
+  // fora não levam o endereço completo, e câmera, microfone e localização ficam desligados
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+        ],
+      },
+    ]
+  },
   // Links curtos que já estavam divulgados no site antigo (redes sociais,
   // bio do Spotify, etc.) — mantidos pra não quebrar o que já foi compartilhado.
   async redirects() {
