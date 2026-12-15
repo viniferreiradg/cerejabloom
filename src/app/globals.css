@@ -2377,6 +2377,12 @@ p {
   animation: jogo-barra 1.4s steps(14) infinite;
 }
 
+/* com o tamanho do download conhecido, a barra enche de verdade em vez de andar sozinha */
+.jogo__barra .jogo__barra-cheia {
+  animation: none;
+  transition: width 0.2s steps(3);
+}
+
 @keyframes jogo-reticencias {
   0% {
     content: "";

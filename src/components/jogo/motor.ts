@@ -151,6 +151,49 @@ const SOM_YOU_ROCK = '/jogo/final/you-rock.mp3' // toca junto com o "YOU ROCK!!"
 const ARTE_YOU = '/jogo/final/you-rock-you.png'
 const ARTE_ROCK = '/jogo/final/you-rock-rock.png'
 
+// Download que desiste se ficar PARADO (sem chegar nenhum pedaço) por `LIMITE_PARADO`: com a
+// internet caindo no meio, o fetch esperaria para sempre e o "Carregando" não sairia da tela.
+// Internet lenta não cai aqui, porque cada pedaço que chega zera a espera.
+const LIMITE_PARADO = 20000
+async function baixar(url: string, aoReceber?: (recebidos: number, total: number) => void) {
+  const parar = new AbortController()
+  let espera = setTimeout(() => parar.abort(), LIMITE_PARADO)
+  const mexeu = () => {
+    clearTimeout(espera)
+    espera = setTimeout(() => parar.abort(), LIMITE_PARADO)
+  }
+  try {
+    const r = await fetch(url, { signal: parar.signal })
+    if (!r.ok) throw new Error(`Falha ao baixar ${url}`)
+    const total = Number(r.headers.get('Content-Length')) || 0
+    if (!r.body) return await r.arrayBuffer()
+    const leitor = r.body.getReader()
+    const pedacos: Uint8Array[] = []
+    let recebidos = 0
+    for (;;) {
+      mexeu()
+      const { done, value } = await leitor.read()
+      if (done) break
+      pedacos.push(value)
+      recebidos += value.length
+      aoReceber?.(recebidos, total)
+    }
+    const tudo = new Uint8Array(recebidos)
+    let pos = 0
+    for (const p of pedacos) {
+      tudo.set(p, pos)
+      pos += p.length
+    }
+    return tudo.buffer
+  } finally {
+    clearTimeout(espera)
+  }
+}
+
+// para os extras (sons e artes): se não vier a tempo, o jogo segue sem eles
+const ouNada = <T,>(p: Promise<T>, ms = LIMITE_PARADO) =>
+  Promise.race([p.catch(() => null), new Promise<null>((ok) => setTimeout(() => ok(null), ms))])
+
 // A CDN da hospedagem troca PNG por WebP com perda quando o navegador aceita WebP, e isso
 // borra a pixel art e muda as cores. Pedindo só PNG, ela entrega o arquivo original.
 // `no-cache` porque a resposta não diz que varia com o Accept: sem isso o navegador podia
@@ -233,6 +276,7 @@ export class MotorJogo {
 
   private mapa: Mapa | null = null
   private fim: number | null = null // segundo da música em que a partida acaba
+  private cargas = 0 // conta as chamadas de carregar, para a mais nova ganhar
   private festa: number | null = null // momento em que começou o "YOU ROCK!!"
   private atalhoFim = false // código secreto: encerra a música agora (só para teste)
   private ganhoBase: GainNode | null = null
@@ -379,34 +423,50 @@ export class MotorJogo {
   }
 
   // `fim`: segundo da música em que a partida acaba (sem ele, vai até o fim do áudio)
-  async carregar(urlBase: string, urlGuitarra: string, urlMapa: string, fim?: number) {
-    this.fim = fim ?? null
-    const baixar = async (url: string) => {
-      const r = await fetch(url)
-      if (!r.ok) throw new Error(`Falha ao baixar ${url}`)
-      return r
+  // `aoProgredir`: fração já baixada dos dois áudios (0 a 1), para a barra do "Carregando"
+  async carregar(
+    urlBase: string,
+    urlGuitarra: string,
+    urlMapa: string,
+    fim?: number,
+    aoProgredir?: (fracao: number) => void,
+  ) {
+    const vez = ++this.cargas // se outra música for escolhida no meio, esta carga não grava nada
+    const recebidos = [0, 0]
+    const totais = [0, 0]
+    const contar = (i: number) => (r: number, t: number) => {
+      recebidos[i] = r
+      totais[i] = t
+      // só mostra o número quando os dois tamanhos são conhecidos
+      if (totais[0] && totais[1]) aoProgredir?.((recebidos[0] + recebidos[1]) / (totais[0] + totais[1]))
     }
-    const [b, gt, m] = await Promise.all([baixar(urlBase), baixar(urlGuitarra), baixar(urlMapa)])
-    const [ab, ag, mapa] = await Promise.all([b.arrayBuffer(), gt.arrayBuffer(), m.json()])
+    const [ab, ag, m] = await Promise.all([
+      baixar(urlBase, contar(0)),
+      baixar(urlGuitarra, contar(1)),
+      baixar(urlMapa),
+    ])
+    const mapa: Mapa = JSON.parse(new TextDecoder().decode(m))
     // decodifica fora do contexto que toca, que pode ser trocado no meio (ver acordar)
     const dec = new OfflineAudioContext(2, 1, this.ctx.sampleRate)
-    ;[this.base, this.guitarra] = await Promise.all([dec.decodeAudioData(ab), dec.decodeAudioData(ag)])
-    this.mapa = mapa
-    // sons de erro e do "YOU ROCK!!": se algum falhar, o jogo segue sem ele
+    const [base, guitarra] = await Promise.all([dec.decodeAudioData(ab), dec.decodeAudioData(ag)])
+    // sons de erro e do "YOU ROCK!!": se algum falhar ou não vier, o jogo segue sem ele
     const sons = await Promise.all(
       [...SONS_ERRO, SOM_MARCO, SOM_BAQUETA, SOM_YOU_ROCK].map((url) =>
-        fetch(url)
-          .then((r) => r.arrayBuffer())
-          .then((a) => dec.decodeAudioData(a))
-          .catch(() => null),
+        ouNada(baixar(url).then((a) => dec.decodeAudioData(a))),
       ),
     )
+    // sem a arte (não baixou), o "YOU ROCK!!" sai escrito na fonte pixel, como antes
+    const artes = await Promise.all([ARTE_YOU, ARTE_ROCK].map((u) => ouNada(carregarPng(u))))
+    if (vez !== this.cargas) throw new Error('Carga trocada por outra música')
+    this.fim = fim ?? null
+    this.base = base
+    this.guitarra = guitarra
+    this.mapa = mapa
     this.somYouRock = sons.pop() ?? null
     this.somBaqueta = sons.pop() ?? null
     this.somMarco = sons.pop() ?? null
     this.sonsErro = sons.filter((s): s is AudioBuffer => s !== null)
-    // sem a arte (não baixou), o "YOU ROCK!!" sai escrito na fonte pixel, como antes
-    ;[this.arteYou, this.arteRock] = await Promise.all([ARTE_YOU, ARTE_ROCK].map((u) => carregarPng(u).catch(() => null)))
+    ;[this.arteYou, this.arteRock] = artes
   }
 
   destruir() {

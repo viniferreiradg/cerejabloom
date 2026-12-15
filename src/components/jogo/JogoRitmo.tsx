@@ -1007,10 +1007,16 @@ export default function JogoRitmo({
 
   // a música só é baixada quando é escolhida (e de novo a cada "Tentar de novo")
   const [tentativa, setTentativa] = useState(0)
+  // fração baixada da carga atual; sem ela (tamanho ainda desconhecido), a barra anda sozinha
+  const [baixado, setBaixado] = useState<{ chave: string; fracao: number } | null>(null)
+  const chaveCarga = musica ? `${musica.slug}:${tentativa}` : ''
+  const progresso = baixado?.chave === chaveCarga ? baixado.fracao : null
   useEffect(() => {
     if (!musica) return
     let vivo = true
-    motorRef.current!.carregar(musica.base, musica.guitarra, musica.mapa, musica.fim).then(
+    const chave = `${musica.slug}:${tentativa}`
+    const aoProgredir = (fracao: number) => vivo && setBaixado({ chave, fracao })
+    motorRef.current!.carregar(musica.base, musica.guitarra, musica.mapa, musica.fim, aoProgredir).then(
       () => vivo && setCarregada(musica.slug),
       () => vivo && setFalha(musica.slug),
     )
@@ -1631,7 +1637,14 @@ export default function JogoRitmo({
                 {!pronto && <span className="jogo__reticencias" aria-hidden="true" />}
               </h2>
               <div className="jogo__barra" aria-hidden="true">
-                <span />
+                {pronto || progresso !== null ? (
+                  <span
+                    className="jogo__barra-cheia"
+                    style={{ width: `${Math.round((pronto ? 1 : progresso!) * 100)}%` }}
+                  />
+                ) : (
+                  <span />
+                )}
               </div>
               <MenuRetro
                 itens={[
