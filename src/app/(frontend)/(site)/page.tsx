@@ -2,6 +2,7 @@ import { getLanding, getPageData, getSettings } from '@/lib/data'
 import IconSprite from '@/components/IconSprite'
 import Header from '@/components/sections/Header'
 import Hero from '@/components/sections/Hero'
+import BannerJogo, { FaixaJogo } from '@/components/sections/BannerJogo'
 import Bio from '@/components/sections/Bio'
 import Members from '@/components/sections/Members'
 import MusicSection from '@/components/sections/MusicSection'
@@ -29,11 +30,13 @@ export default async function Home() {
         <Members landing={landing} integrantes={integrantes} />
         <MusicSection landing={landing} musicas={musicas} />
         <VideosSection landing={landing} videos={videos} />
+        <FaixaJogo />
         <Gallery landing={landing} fotos={fotos} />
         <Press landing={landing} imprensa={imprensa} />
         <Contact landing={landing} settings={settings} />
       </main>
       <Footer settings={settings} />
+      <BannerJogo />
     </>
   )
 }

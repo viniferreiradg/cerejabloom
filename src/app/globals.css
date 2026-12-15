@@ -216,6 +216,198 @@ p {
 }
 
 /* ============================================
+   Banner do Cereja Hero (dialog da home)
+   ============================================ */
+.banner-jogo {
+  width: min(860px, 94vw);
+  max-width: none;
+  max-height: 94svh;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.banner-jogo::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+  animation: banner-jogo-fundo 0.3s ease both;
+}
+
+.banner-jogo__caixa {
+  position: relative;
+  /* fundo de flores do jogo, ampliado sem suavizar */
+  background: url('/jogo/abertura/padrao.png') 0 0 / 192px 192px repeat #1b1430;
+  image-rendering: pixelated;
+  /* borda de pixel, como as caixas do jogo */
+  box-shadow:
+    0 -4px 0 0 var(--color-cream),
+    0 4px 0 0 var(--color-cream),
+    -4px 0 0 0 var(--color-cream),
+    4px 0 0 0 var(--color-cream),
+    0 0 0 4px var(--color-black),
+    0 24px 60px rgba(0, 0, 0, 0.6);
+  animation: banner-jogo-abrir 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.banner-jogo__fechar {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.8rem;
+  z-index: 2;
+  padding: 0.2rem 0.5rem;
+  border: 0;
+  background: none;
+  color: var(--color-cream);
+  font-family: var(--font-pixel), monospace;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  animation: banner-jogo-surgir 0.3s ease 1.6s both;
+}
+
+.banner-jogo__fechar:hover,
+.banner-jogo__fechar:focus-visible {
+  color: var(--color-mustard);
+}
+
+.banner-jogo__link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(1rem, 3.5vh, 1.8rem);
+  padding: clamp(1.5rem, 5vh, 2.5rem) 1.25rem clamp(1.5rem, 5vh, 2.5rem);
+  color: var(--color-cream);
+  font-family: var(--font-pixel), monospace;
+  text-align: center;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+/* a caixa tem o tamanho da marca; a banda sai por cima dela, como no menu do jogo */
+.banner-jogo__marca {
+  --marca: min(480px, 72vw, 50svh);
+  position: relative;
+  display: block;
+  width: var(--marca);
+  margin-top: calc(var(--marca) * 0.3);
+}
+
+.banner-jogo__logo {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  animation: banner-jogo-cair 0.9s cubic-bezier(0.34, 1.4, 0.64, 1) 0.25s both;
+}
+
+.banner-jogo__integrante {
+  position: absolute;
+  z-index: 0;
+  height: auto;
+  max-width: none;
+  image-rendering: pixelated;
+  transform-origin: 50% 100%;
+  /* um de cada vez, pulando de trás da marca */
+  animation: banner-jogo-pular 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) calc(0.85s + var(--i) * 0.12s) both;
+}
+
+.banner-jogo__texto {
+  font-size: clamp(0.7rem, 2.6vw, 1.1rem);
+  line-height: 1.9;
+  animation: banner-jogo-subir 0.5s ease-out 1.4s both;
+}
+
+.banner-jogo__chamada {
+  color: var(--color-mustard);
+  font-size: clamp(0.8rem, 3vw, 1.3rem);
+  animation:
+    banner-jogo-subir 0.5s ease-out 1.6s both,
+    jogo-piscar 1s steps(1) 2.4s infinite;
+}
+
+.banner-jogo__link:hover .banner-jogo__chamada,
+.banner-jogo__link:focus-visible .banner-jogo__chamada {
+  color: var(--color-rose);
+}
+
+/* faixa do jogo no meio da home: mesmo conteúdo do banner, largura toda e 600 px de altura */
+.faixa-jogo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 600px;
+  background: url('/jogo/abertura/padrao.png') 0 0 / 192px 192px repeat #1b1430;
+  image-rendering: pixelated;
+}
+
+.faixa-jogo .banner-jogo__marca {
+  --marca: min(460px, 80vw);
+}
+
+/* a chegada dos elementos espera a faixa aparecer na tela */
+.faixa-jogo:not(.faixa-jogo--visivel) .banner-jogo__link * {
+  animation-play-state: paused;
+}
+
+@keyframes banner-jogo-fundo {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes banner-jogo-abrir {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+
+@keyframes banner-jogo-cair {
+  from {
+    opacity: 0;
+    transform: translateY(-60%) scale(1.4);
+  }
+  60% {
+    opacity: 1;
+  }
+}
+
+@keyframes banner-jogo-pular {
+  from {
+    opacity: 0;
+    transform: translateY(45%) scale(0.85);
+  }
+}
+
+@keyframes banner-jogo-subir {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+@keyframes banner-jogo-surgir {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner-jogo::backdrop,
+  .banner-jogo__caixa,
+  .banner-jogo__fechar,
+  .banner-jogo__logo,
+  .banner-jogo__integrante,
+  .banner-jogo__texto,
+  .banner-jogo__chamada {
+    animation: none;
+  }
+}
+
+/* ============================================
    Hero
    ============================================ */
 .hero {
