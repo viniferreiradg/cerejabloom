@@ -974,8 +974,17 @@ export class MotorJogo {
     this.pararFontes()
     const total = this.notas.length
     const precisao = total ? (this.perfeitos + this.bons * 0.75 + this.oks * 0.45) / total : 0
-    const conceito =
-      precisao >= 0.95 ? 'S' : precisao >= 0.85 ? 'A' : precisao >= 0.7 ? 'B' : precisao >= 0.5 ? 'C' : 'D'
+    // S é acertar todas as notas, não importa se no tempo perfeito; o resto vai pela precisão
+    const acertouTodas = total > 0 && this.perfeitos + this.bons + this.oks === total
+    const conceito = acertouTodas
+      ? 'S'
+      : precisao >= 0.85
+        ? 'A'
+        : precisao >= 0.7
+          ? 'B'
+          : precisao >= 0.5
+            ? 'C'
+            : 'D'
     this.onFim({
       pontos: Math.round(this.pontos),
       precisao,
