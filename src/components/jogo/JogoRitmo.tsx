@@ -1386,6 +1386,7 @@ export default function JogoRitmo({
               >
                 @cerejabloom
               </a>
+              <span className="jogo__versao">v1.0.0.001</span>
             </div>
           </div>
         </div>

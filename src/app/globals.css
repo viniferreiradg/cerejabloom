@@ -1989,6 +1989,12 @@ p {
   animation: jogo-piscar 1.2s steps(1) infinite;
 }
 
+/* versão do jogo, discreta embaixo do @cerejabloom na tela de abertura */
+.jogo__versao {
+  font-size: 0.75em;
+  opacity: 0.6;
+}
+
 /* tela de entrada: título numa coluna, recordes na outra (empilha no celular) */
 .jogo__tela--abertura {
   flex-direction: row;
