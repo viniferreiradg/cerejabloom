@@ -7,7 +7,7 @@ import { salvarRecorde } from '@/app/(frontend)/game/actions'
 import { chavePlacar, TOPO, type Placar } from '@/lib/jogo/placar'
 import AberturaContra from './AberturaContra'
 import MarcasIniciais from './MarcasIniciais'
-import Invasao, { prepararFinal } from './Invasao'
+import Invasao, { finalPronto, prepararFinal } from './Invasao'
 import ClipeFundo from './ClipeFundo'
 import { ampliar, ImagemPng, MARCA_HERO, MarcaChegando, useFundoFlores, type Marca } from './Marca'
 import { assinarEntrada, modoEntrada, vigiarEntrada, type ModoEntrada } from './entrada'
@@ -1174,15 +1174,26 @@ export default function JogoRitmo({
     setInvasao('nao')
   }
 
-  // final do recrutamento: a pontuação fica um pouco na tela e aí começa a invasão
+  // final do recrutamento: a pontuação fica um pouco na tela e aí começa a invasão, mas só com
+  // o vídeo e os sons já baixados; se ainda não chegaram, aparece a rodinha de carregando
+  const [baixandoFinal, setBaixandoFinal] = useState(false)
   useEffect(() => {
     if (tela !== 'fim' || invasao !== 'esperando') return
-    const id = setTimeout(() => {
+    let vivo = true
+    const mostraRoda = setTimeout(() => vivo && setBaixandoFinal(true), 1200)
+    Promise.all([finalPronto(), new Promise((ok) => setTimeout(ok, 1200))]).then(() => {
+      if (!vivo) return
+      clearTimeout(mostraRoda)
+      setBaixandoFinal(false)
       gravar(VAGA_VISTA, '1')
       musicaMenu(false)
       setInvasao('ativa')
-    }, 1200)
-    return () => clearTimeout(id)
+    })
+    return () => {
+      vivo = false
+      clearTimeout(mostraRoda)
+      setBaixandoFinal(false)
+    }
   }, [tela, invasao])
 
   // música dos menus sai durante a partida e volta depois
@@ -1392,7 +1403,7 @@ export default function JogoRitmo({
               >
                 @cerejabloom
               </a>
-              <span className="jogo__versao">v1.0.0.001</span>
+              <span className="jogo__versao">v1.0.0.002</span>
             </div>
           </div>
         </div>
@@ -1753,6 +1764,13 @@ export default function JogoRitmo({
               },
             ]}
           />
+        </div>
+      )}
+
+      {tela === 'fim' && invasao === 'esperando' && baixandoFinal && (
+        <div className="jogo__final-carregando" role="status">
+          <span className="jogo__celular-roda" aria-hidden="true" />
+          {px('Carregando')}
         </div>
       )}
 

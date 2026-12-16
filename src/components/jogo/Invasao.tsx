@@ -32,6 +32,28 @@ export function prepararFinal() {
   return videoBaixado
 }
 
+// os sons do final (o do vídeo e Souvenir depois), baixados uma vez só
+let sonsBaixados: Promise<{ antes: AudioBuffer; depois: AudioBuffer | null }> | null = null
+function prepararSons() {
+  sonsBaixados ??= Promise.all([carregarAudio(AUDIO_FINAL), carregarAudio(MUSICA_DEPOIS).catch(() => null)])
+    .then(([antes, depois]) => ({ antes, depois }))
+    .catch((e) => {
+      sonsBaixados = null // tenta de novo na próxima
+      throw e
+    })
+  return sonsBaixados
+}
+
+// o final só começa com tudo baixado (vídeo e sons), para a falha, o terminal e o vídeo
+// saírem seguidos, sem travar no meio. Com a internet muito ruim, desiste em `limite` ms e
+// segue assim mesmo (o vídeo toca direto do endereço).
+export function finalPronto(limite = 25000) {
+  return Promise.race([
+    Promise.allSettled([prepararFinal(), prepararSons()]),
+    new Promise((ok) => setTimeout(ok, limite)),
+  ]).then(() => {})
+}
+
 const FALHA = 1.6 // segundos de tela falhando
 const SINAL = 0.9 // segundos do celular "pegando o sinal", com falhas, antes do vídeo tocar
 const LINHAS = ['> Acesso não autorizado', '> Sinal da Cereja Bloom detectado', '> Abrindo transmissão...']
@@ -166,10 +188,10 @@ export default function Invasao({
     prepararFinal().then((u) => {
       if (vivo) setUrl(u || undefined)
     })
-    Promise.all([carregarAudio(AUDIO_FINAL), carregarAudio(MUSICA_DEPOIS).catch(() => null)]).then(
-      ([antes, depois]) => {
+    prepararSons().then(
+      (sons) => {
         if (!vivo) return
-        audios.current = { antes, depois }
+        audios.current = sons
         acompanhar() // se o vídeo já começou
       },
       () => {

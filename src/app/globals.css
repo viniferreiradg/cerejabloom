@@ -2046,6 +2046,23 @@ p {
 }
 
 /* oito blocos em roda, um passo por vez, como nos consoles */
+/* antes do final do recrutamento: espera o vídeo e os sons, por cima da pontuação */
+.jogo__final-carregando {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  font-family: var(--font-pixel), monospace;
+  font-size: clamp(0.7rem, 2.2vw, 0.95rem);
+  color: var(--color-cream);
+  background: rgb(0 0 0 / 0.7);
+  animation: jogo-celular-carregando 0.2s ease both;
+}
+
 .jogo__celular-roda {
   width: 0.5rem;
   height: 0.5rem;

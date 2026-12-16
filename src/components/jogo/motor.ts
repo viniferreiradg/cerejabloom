@@ -115,6 +115,7 @@ const SOM_BAQUETA = '/jogo/contagem/baqueta.mp3'
 const SOM_MARCO = '/jogo/marcos/aplausos.mp3' // toca junto com o "50 NOTAS SEGUIDAS!"
 const ATAQUE_BAQUETA = 0.037
 const ESPERA_CONTAGEM = 2 // segundos de pista vazia antes do "1"
+const ESPERA_RETOMADA = 0.5 // ao sair da pausa: segundos de jogo parado antes do "1"
 // ajuste de atraso: depois do 1 2 3 4, flores na coluna A, uma por batida, cada uma com um tique;
 // o atraso é a mediana de quanto os apertos chegam depois (ou antes) do tique
 const AJUSTE_BPM = 90
@@ -288,6 +289,9 @@ export class MotorJogo {
   private inicio = 0
   private rodando = false
   private pausado = false
+  // saindo da pausa: a pista fica parada, conta 1 2 3 4 e a música volta de onde parou em `musica`
+  // (tudo em segundos do relógio do áudio)
+  private retomada: { batidas: number[]; batida: number; musica: number } | null = null
   private ajuste = 0 // ms, calibração do jogador
 
   private pressionadas: boolean[] = []
@@ -396,10 +400,9 @@ export class MotorJogo {
     this.onPausa(true)
   }
 
-  // põe a música para tocar a partir de `pos` (negativo: ainda vai começar)
-  private tocarDe(pos: number) {
+  // põe a música para tocar a partir de `pos` (negativo: ainda vai começar), soando em `quando`
+  private tocarDe(pos: number, quando = this.ctx.currentTime + (pos < 0 ? 0 : 0.15)) {
     const c = this.ctx
-    const quando = c.currentTime + (pos < 0 ? 0 : 0.15)
     this.inicio = quando - pos
     this.ganhoGuitarra.gain.cancelScheduledValues(0)
     this.ganhoGuitarra.gain.value = 1
@@ -602,6 +605,7 @@ export class MotorJogo {
     this.pontos = this.combo = this.maiorCombo = 0
     this.perfeitos = this.bons = this.oks = this.erros = 0
     this.festa = null
+    this.retomada = null
     this.marco = null
     this.tremor = -1
     this.lerTema()
@@ -753,7 +757,10 @@ export class MotorJogo {
   pausar() {
     if (!this.rodando || this.pausado || this.festa !== null) return
     this.pausado = true
-    this.posicaoPausa = this.ctx.currentTime - this.inicio
+    // pausou de novo no meio da contagem da volta: a música continua parada no mesmo ponto
+    const pos = this.ctx.currentTime - this.inicio
+    this.posicaoPausa = this.retomada ? Math.max(this.posicaoPausa, pos) : pos
+    this.retomada = null
     this.ctx.suspend().catch(() => {})
     this.pressionadas.fill(false)
     this.onPausa(true)
@@ -761,14 +768,41 @@ export class MotorJogo {
 
   async continuar() {
     if (!this.pausado) return
+    // numa música já começada, volta com a pista parada, 1 2 3 4 e a música de onde parou.
+    // Antes da primeira nota a contagem do começo ainda está por vir: volta direto.
+    const ultimaBatida = this.contagem[this.contagem.length - 1]
+    const contar =
+      !this.treino && !this.calibrando && !!this.mapa && ultimaBatida !== undefined &&
+      this.posicaoPausa >= ultimaBatida + this.batidaContagem
     // contexto novo: a música volta de onde tinha parado
     if (this.acordar()) {
       if (this.calibrando) return this.iniciarAjuste()
-      if (!this.treino) this.tocarDe(this.posicaoPausa)
+      if (!this.treino && !contar) this.tocarDe(this.posicaoPausa)
     }
+    // as fontes paradas na pausa não podem soar quando o áudio voltar
+    if (contar) this.pararFontes()
     if (!(await this.ligarSom()) || !this.pausado) return
+    if (contar) this.recontar()
     this.pausado = false
     this.onPausa(false)
+  }
+
+  // 0,5 s parado, as quatro baquetas no andamento da música e ela volta no "1" seguinte
+  private recontar() {
+    if (!this.mapa) return
+    const batida = 60 / this.mapa.bpm
+    const um = this.ctx.currentTime + ESPERA_RETOMADA
+    const batidas = [0, 1, 2, 3].map((k) => um + k * batida)
+    const musica = um + 4 * batida
+    this.pararFontes()
+    this.tocarDe(this.posicaoPausa, musica)
+    for (const b of batidas) this.fontes.push(this.batidaDeContagem(b))
+    this.retomada = { batidas, batida, musica }
+  }
+
+  // contando para voltar da pausa: a pista não anda e os toques não valem
+  private congelado() {
+    return !!this.retomada && this.ctx.currentTime < this.retomada.musica
   }
 
   sair() {
@@ -779,6 +813,7 @@ export class MotorJogo {
     this.canvas.style.transform = this.suave.style.transform = this.topo.style.transform = ''
     this.rodando = false
     this.pausado = false
+    this.retomada = null
     this.pararFontes()
     this.acordar()
     this.ctx.resume().catch(() => {})
@@ -789,7 +824,11 @@ export class MotorJogo {
   // para o clipe do fundo acompanhar: posição da música e se está tocando
   situacao() {
     // no tutorial não tem música, então o clipe fica parado e escondido
-    return { t: this.agora(), rodando: this.rodando && !this.treino && !this.calibrando, pausado: this.pausado }
+    return {
+      t: this.agora(),
+      rodando: this.rodando && !this.treino && !this.calibrando,
+      pausado: this.pausado || this.congelado(),
+    }
   }
 
   private latencia() {
@@ -800,6 +839,8 @@ export class MotorJogo {
   // posição da música que o jogador está ouvindo agora
   private agora() {
     if (this.treino) return this.treino.tempo
+    // na contagem da volta, parado onde pausou (é o mesmo ponto em que a música volta a soar)
+    if (this.congelado()) return this.posicaoPausa - this.latencia()
     return this.ctx.currentTime - this.inicio - this.latencia()
   }
 
@@ -842,6 +883,7 @@ export class MotorJogo {
 
   private pressionar(col: number) {
     if (!this.rodando || this.pausado || this.festa !== null || col < 0 || col >= this.colunas) return
+    if (this.congelado()) return
     this.pressionadas[col] = true
     const t = this.agora()
     if (this.calibrando) return this.medirAperto(col, t)
@@ -928,6 +970,7 @@ export class MotorJogo {
 
   private atualizar(dt: number) {
     if (!this.rodando || this.pausado) return
+    if (this.retomada && !this.congelado()) this.retomada = null
     if (this.calibrando) {
       const t = this.agora()
       for (const n of this.notas) if (n.estado === 'pendente' && n.t < t - AJUSTE_ALCANCE) n.estado = 'errou'
@@ -1739,6 +1782,17 @@ export class MotorJogo {
 
   // contagem: 1 2 3 4 nas batidas (a primeira nota cai no "1" seguinte, que não aparece)
   private desenharContagem(t: number) {
+    if (this.retomada) {
+      // volta da pausa: os números seguem o relógio do áudio, com a pista parada
+      const { batidas, batida } = this.retomada
+      const agora = this.ctx.currentTime - this.latencia()
+      const i = batidas.findIndex((b) => agora >= b && agora < b + batida)
+      if (i < 0) return
+      this.g.globalAlpha = this.alfa((1 - (agora - batidas[i]) / batida) * 2)
+      this.textoPixel(String(i + 1), this.W / 2, Math.round(this.H * 0.36), 32, this.corCreme, 'center')
+      this.g.globalAlpha = 1
+      return
+    }
     const i = this.contagem.findIndex((b) => t >= b && t < b + this.batidaContagem)
     if (i < 0) return
     const frac = 1 - (t - this.contagem[i]) / this.batidaContagem

@@ -3,7 +3,7 @@
  "nivel": "dificil",
  "bpm": 90,
  "corrigida": true,
- "gravadoEm": "2026-12-14T18:11:11.677Z",
+ "gravadoEm": "2026-12-16T12:34:45.191Z",
  "toques": [
   {
    "t": 0.482,
@@ -1006,7 +1006,7 @@
    "tecla": 3
   },
   {
-   "t": 67.065,
+   "t": 67.149,
    "dur": 0.667,
    "tecla": 1
   },
